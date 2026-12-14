@@ -12,7 +12,11 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from backend.vessel_recommender.recommend import load_reference_data
+from backend.rules.idle_time import check_idle_time_risk
+from backend.vessel_recommender.recommend import (
+    load_reference_data,
+    recommend_vessel,
+)
 
 
 def test_r1_tracked_file_hygiene():
@@ -147,3 +151,174 @@ def test_r4_newcastle_to_gangavaram_great_circle_distance():
     distance_nm = 3440.065 * central_angle
 
     assert distance_nm == pytest.approx(4962, abs=15)
+
+
+def test_r5_feasibility_coverage():
+    _, origin_ports, destination_ports = load_reference_data()
+    rate_lookup_usd_per_day = {"bdi": 20_000}
+    lane_count = 0
+    capesize_feasible = False
+    haldia_feasible = False
+
+    for origin_name in origin_ports:
+        for destination_name in destination_ports:
+            lane_count += 1
+            results = recommend_vessel(
+                100_000,
+                origin_name,
+                destination_name,
+                rate_lookup_usd_per_day,
+            )
+            if any(
+                result["vessel_class"] == "Capesize" and result["feasible"]
+                for result in results
+            ):
+                capesize_feasible = True
+
+            if destination_name == "Haldia":
+                results = recommend_vessel(
+                    30_000,
+                    origin_name,
+                    destination_name,
+                    rate_lookup_usd_per_day,
+                )
+                if any(result["feasible"] for result in results):
+                    haldia_feasible = True
+
+    assert lane_count == 30
+    assert capesize_feasible, (
+        "No origin-destination lane accepts a feasible Capesize at 100000 t"
+    )
+    assert haldia_feasible, (
+        "No origin-Haldia lane has a feasible vessel class at 30000 t"
+    )
+
+
+def test_r6_charterer_contract_rule():
+    vessel_spec = {"dwt_max": 100_000}
+    values = [2000, 2000, 1000, 1000]
+
+    def forecast(values):
+        return [
+            {
+                "ds": f"2026-09-{index + 1:02d}",
+                "yhat": value,
+                "yhat_lower": value,
+                "yhat_upper": value,
+            }
+            for index, value in enumerate(values)
+        ]
+
+    falling_flags = check_idle_time_risk(
+        vessel_spec, 100_000, forecast(values)
+    )
+    falling_message = next(
+        flag["message"]
+        for flag in falling_flags
+        if flag["type"] == "declining_market"
+    ).upper()
+    assert "SPOT" in falling_message
+    assert not re.search(r"\bCOA\b", falling_message)
+
+    rising_flags = check_idle_time_risk(
+        vessel_spec, 100_000, forecast(list(reversed(values)))
+    )
+    rising_message = next(
+        flag["message"]
+        for flag in rising_flags
+        if flag["type"] == "rising_market"
+    ).upper()
+    assert "COA" in rising_message
+    assert not re.search(r"\bSPOT\b", rising_message)
+
+
+def test_r7_no_magnitude_based_unit_conversions():
+    python_paths = sorted((PROJECT_ROOT / "backend").rglob("*.py"))
+    python_paths.append(PROJECT_ROOT / "frontend/streamlit_app.py")
+    multiplier_literals = {1.25, 1.05, 0.95, 0.85}
+    violations = []
+
+    def contains_rate_name(node):
+        return any(
+            (
+                isinstance(child, ast.Name)
+                and "rate" in child.id.casefold()
+            )
+            or (
+                isinstance(child, ast.Attribute)
+                and "rate" in child.attr.casefold()
+            )
+            for child in ast.walk(node)
+        )
+
+    def is_whitelisted(node, whitelisted_lines):
+        return (
+            hasattr(node, "lineno")
+            and node.lineno in whitelisted_lines
+        )
+
+    for path in python_paths:
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(path))
+        whitelisted_lines = {
+            line_number
+            for line_number, line in enumerate(source.splitlines(), start=1)
+            if "# unit-whitelist:" in line
+        }
+        relative_path = path.relative_to(PROJECT_ROOT)
+
+        for node in ast.walk(tree):
+            if is_whitelisted(node, whitelisted_lines):
+                continue
+
+            if isinstance(node, ast.Compare):
+                for operator, comparator in zip(node.ops, node.comparators):
+                    if (
+                        isinstance(operator, ast.Lt)
+                        and isinstance(comparator, ast.Constant)
+                        and comparator.value == 1000
+                        and contains_rate_name(node.left)
+                    ):
+                        violations.append(
+                            f"{relative_path}:{node.lineno}: rate comparison against 1000"
+                        )
+
+            if isinstance(node, ast.BinOp):
+                if (
+                    isinstance(node.op, ast.Mult)
+                    and contains_rate_name(node)
+                    and any(
+                        isinstance(child, ast.Constant)
+                        and child.value == 1000
+                        and not is_whitelisted(child, whitelisted_lines)
+                        for child in (node.left, node.right)
+                    )
+                ):
+                    violations.append(
+                        f"{relative_path}:{node.lineno}: rate multiplication by 1000"
+                    )
+
+                if (
+                    isinstance(node.op, ast.Div)
+                    and isinstance(node.left, ast.Name)
+                    and node.left.id in {"avg_bdi", "avg_sub", "mt_rate"}
+                    and isinstance(node.right, ast.Constant)
+                    and node.right.value == 100
+                ):
+                    violations.append(
+                        f"{relative_path}:{node.lineno}: index/rate division by 100"
+                    )
+
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, (int, float))
+                and not isinstance(node.value, bool)
+                and node.value in multiplier_literals
+            ):
+                violations.append(
+                    f"{relative_path}:{node.lineno}: class-multiplier literal {node.value}"
+                )
+
+    assert not violations, "Forbidden unit inference/conversions:\n" + "\n".join(
+        violations
+    )
