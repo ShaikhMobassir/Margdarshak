@@ -18,6 +18,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.dirname(SCRIPT_DIR)
 PROJECT_ROOT = os.path.dirname(BACKEND_DIR)
 DATA_PATH = os.path.join(PROJECT_ROOT, "data", "processed", "bdi_clean.csv")
+MODEL_DIR = os.path.join(PROJECT_ROOT, "artifacts")
 
 
 def validate_prophet(model_data, col_name="bdi"):
@@ -128,7 +129,7 @@ def validate_sarimax(model_data, col_name="bdi"):
 
 def validate_model(col_name):
     """Validate a single model by column name."""
-    model_path = os.path.join(SCRIPT_DIR, f"model_{col_name}.pkl")
+    model_path = os.path.join(MODEL_DIR, f"model_{col_name}.pkl")
 
     if not os.path.exists(model_path):
         print(f"   [SKIP] Model file not found: model_{col_name}.pkl")
@@ -154,7 +155,7 @@ if __name__ == "__main__":
     results = {}
 
     for idx in all_indices:
-        model_path = os.path.join(SCRIPT_DIR, f"model_{idx}.pkl")
+        model_path = os.path.join(MODEL_DIR, f"model_{idx}.pkl")
         if os.path.exists(model_path):
             print(f"\n{'='*50}")
             print(f"Validating {idx.upper()} model...")

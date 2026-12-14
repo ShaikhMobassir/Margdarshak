@@ -10,6 +10,7 @@ import sys
 import time
 import pickle
 import argparse
+import json
 import pandas as pd
 import warnings
 warnings.filterwarnings("ignore")
@@ -19,7 +20,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.dirname(SCRIPT_DIR)
 PROJECT_ROOT = os.path.dirname(BACKEND_DIR)
 DATA_PATH = os.path.join(PROJECT_ROOT, "data", "processed", "bdi_clean.csv")
-MODEL_DIR = SCRIPT_DIR  # Save models alongside the scripts
+MODEL_DIR = os.path.join(PROJECT_ROOT, "artifacts")
 
 USE_PROPHET = False
 
@@ -146,6 +147,7 @@ def tune_prophet(df, col_name):
 
 def train(col_name="bdi", mcmc=False, tune=False):
     """Train a model on the specified column."""
+    os.makedirs(MODEL_DIR, exist_ok=True)
     df = pd.read_csv(DATA_PATH)
     df["date"] = pd.to_datetime(df["date"])
 
@@ -168,12 +170,28 @@ def train(col_name="bdi", mcmc=False, tune=False):
         cps = 0.1
         if tune:
             cps = tune_prophet(train_df, col_name)
-        return train_prophet(train_df, col_name, model_path, mcmc=mcmc, cps=cps)
+        model = train_prophet(train_df, col_name, model_path, mcmc=mcmc, cps=cps)
+        engine = "prophet"
     else:
-        return train_sarimax(train_df, col_name, model_path)
+        model = train_sarimax(train_df, col_name, model_path)
+        engine = "sarimax"
+
+    metadata = {
+        "train_start": train_df["date"].min().strftime("%Y-%m-%d"),
+        "train_end": train_df["date"].max().strftime("%Y-%m-%d"),
+        "row_count": len(train_df),
+        "engine": engine,
+    }
+    meta_path = os.path.join(MODEL_DIR, f"model_{col_name}.meta.json")
+    with open(meta_path, "w") as f:
+        json.dump(metadata, f, indent=2)
+        f.write("\n")
+
+    print(f"   [OK] Training metadata saved to {meta_path}")
+    return model
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description="Train forecasting model")
     parser.add_argument("--mcmc", action="store_true", help="Enable full Bayesian (MCMC) posterior sampling (slower)")
     parser.add_argument("--tune", action="store_true", help="Run automated hyperparameter search for changepoint_prior_scale")
@@ -207,3 +225,7 @@ if __name__ == "__main__":
 
     print("\n[DONE] Model training complete.")
     print(f"   Engine used: {'Prophet' if USE_PROPHET else 'SARIMAX'}")
+
+
+if __name__ == "__main__":
+    main()

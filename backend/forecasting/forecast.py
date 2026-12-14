@@ -10,7 +10,9 @@ import pandas as pd
 import numpy as np
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-MODEL_DIR = SCRIPT_DIR
+BACKEND_DIR = os.path.dirname(SCRIPT_DIR)
+PROJECT_ROOT = os.path.dirname(BACKEND_DIR)
+MODEL_DIR = os.path.join(PROJECT_ROOT, "artifacts")
 
 
 # Documented vessel-class freight rate multipliers relative to composite BDI.
