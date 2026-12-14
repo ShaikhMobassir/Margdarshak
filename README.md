@@ -24,13 +24,10 @@ cd sih26006
 pip install -r backend/requirements.txt
 ```
 
-### Generate Data & Train Model (first time only)
+### Prepare Data & Train Model (first time only)
 
 ```bash
-# Generate synthetic BDI data (or place a real CSV at data/raw/bdi_historical.csv)
-python data/generate_synthetic.py
-
-# Clean and resample the data
+# Clean and resample the raw BDI data (see data/README.md for dataset details)
 python data/clean.py
 
 # Train the forecasting model
@@ -63,14 +60,14 @@ Dashboard available at: http://localhost:8501
 ```
 sih26006/
 ├── data/
-│   ├── raw/bdi_historical.csv          # Raw BDI data (synthetic or real)
+│   ├── raw/Baltic_Dry_Index_Historical_Data.csv  # Historical BDI observations
 │   ├── raw/usd_inr_historical.csv      # Real USD/INR historical rates (RBI Archive)
 │   ├── reference/vessel_specs.json     # Vessel class specifications
 │   ├── reference/ports.json            # Destination ports with state mapping
 │   ├── reference/origin_ports.json     # Origin ports (overseas loading ports)
 │   ├── reference/cyclone_risk.json     # IMD/RSMC cyclone landfall climatology
 │   ├── processed/bdi_clean.csv         # Cleaned daily BDI data
-│   ├── generate_synthetic.py           # Synthetic data generator
+│   ├── README.md                       # BDI dataset and cleaning documentation
 │   └── clean.py                        # Data cleaning pipeline
 ├── backend/
 │   ├── app.py                          # FastAPI orchestration layer
@@ -254,15 +251,13 @@ During development, two additional real-world risk dimensions were evaluated:
 
 ## Known Limitations
 
-1. **BDI data is synthetic.** The `data/raw/bdi_historical.csv` file contains algorithmically generated data (3 years of plausible values in the 300–6000 range). Replace with a real export from [balticdryindex.com](https://balticdryindex.com) or [macromicro.me](https://macromicro.me) before using for anything beyond a demo.
+1. **Nuanced Port Verification Status:** On the destination side, maximum vessel capacity ceiling (`max_vessel_dwt`) is officially verified for all 6 Indian East Coast ports. Paradip, Visakhapatnam, Gangavaram, and Dhamra also have verified berth drafts, while Gopalpur and Haldia have officially verified DWT ceilings with provisional draft figures flagged for hydrographic precision. On the origin side, Tanjung Bara (Indonesia), Vostochny (Russia), and Hampton Roads (USA) are unverified estimates, whereas Newcastle (Australia) and Nacala (Mozambique) are fully verified from official terminal publications.
 
-2. **Nuanced Port Verification Status:** On the destination side, maximum vessel capacity ceiling (`max_vessel_dwt`) is officially verified for all 6 Indian East Coast ports. Paradip, Visakhapatnam, Gangavaram, and Dhamra also have verified berth drafts, while Gopalpur and Haldia have officially verified DWT ceilings with provisional draft figures flagged for hydrographic precision. On the origin side, Tanjung Bara (Indonesia), Vostochny (Russia), and Hampton Roads (USA) are unverified estimates, whereas Newcastle (Australia) and Nacala (Mozambique) are fully verified from official terminal publications.
+2. **Beam limits and handling rates are estimated.** As documented in the disclosure, beam limits and cargo handling rates are illustrative placeholders derived from mechanization evidence and vessel draft capabilities rather than official pilot books.
 
-3. **Beam limits and handling rates are estimated.** As documented in the disclosure, beam limits and cargo handling rates are illustrative placeholders derived from mechanization evidence and vessel draft capabilities rather than official pilot books.
+3. **Paradip Capesize Berth Constraints & Disclosed Tension:** Paradip's berth draft (16.5m) and LOA (260m) prevent standard 18.0m draft / 290m LOA Capesize berthing directly alongside standard berths, despite its official ~155,000 DWT capability. For deep-water Capesize direct discharge, Visakhapatnam (18.1m draft) or Gangavaram (20.2m draft) provide compliant infrastructure.
 
-4. **Paradip Capesize Berth Constraints & Disclosed Tension:** Paradip's berth draft (16.5m) and LOA (260m) prevent standard 18.0m draft / 290m LOA Capesize berthing directly alongside standard berths, despite its official ~155,000 DWT capability. For deep-water Capesize direct discharge, Visakhapatnam (18.1m draft) or Gangavaram (20.2m draft) provide compliant infrastructure.
-
-5. **Newcastle (Australia) cannot load Capesize vessels** — Newcastle's max draft (16.2m) is below Capesize draft (18.0m). Newcastle is a Panamax-limited port. For Capesize-capable origin ports, use one of the deeper-draft terminals (note: most verified coal terminals worldwide are also Panamax-limited).
+4. **Newcastle (Australia) cannot load Capesize vessels** — Newcastle's max draft (16.2m) is below Capesize draft (18.0m). Newcastle is a Panamax-limited port. For Capesize-capable origin ports, use one of the deeper-draft terminals (note: most verified coal terminals worldwide are also Panamax-limited).
 
 ---
 

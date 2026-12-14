@@ -86,11 +86,9 @@ if __name__ == "__main__":
     script_dir = os.path.dirname(os.path.abspath(__file__))
     project_root = os.path.dirname(script_dir)
 
-    # Search candidates for the new raw file
+    # Use the canonical raw BDI export
     candidate_raw_paths = [
         os.path.join(project_root, "data", "raw", "Baltic_Dry_Index_Historical_Data.csv"),
-        os.path.join(project_root, "data", "raw", "Baltic Dry Index Historical Data.csv"),
-        os.path.join(project_root, "data", "raw", "bdi_historical.csv"),
     ]
 
     raw_path = None
@@ -101,7 +99,7 @@ if __name__ == "__main__":
 
     if not raw_path:
         print(f"[ERROR] Raw data not found in data/raw/")
-        print("   Expected: Baltic_Dry_Index_Historical_Data.csv or Baltic Dry Index Historical Data.csv")
+        print("   Expected: Baltic_Dry_Index_Historical_Data.csv")
         sys.exit(1)
 
     output_path = os.path.join(project_root, "data", "processed", "bdi_clean.csv")

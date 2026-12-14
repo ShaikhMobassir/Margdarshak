@@ -27,3 +27,13 @@ yarn-error.log*
 .Trashes
 ehthumbs.db
 Thumbs.db
+
+# Test caches
+.pytest_cache/
+
+# Environment secrets
+.env
+
+# Generated artifacts
+*.pkl
+artifacts/
