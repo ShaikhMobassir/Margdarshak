@@ -1,0 +1,941 @@
+{
+  "bdi_clean_csv": {
+    "end_date": "2026-09-01",
+    "path": "data/processed/bdi_clean.csv",
+    "row_count": 2403,
+    "start_date": "2020-02-03",
+    "weekend_count": 686,
+    "weekend_share": 0.28547648772367873,
+    "weekend_share_pct": 28.547648772367875
+  },
+  "git_tracked_file_count": 44,
+  "newcastle_australia_to_gangavaram": {
+    "adjusted_distance_nm": 4149,
+    "destination": "Gangavaram",
+    "destination_lat": 17.6215,
+    "destination_lon": 83.2298,
+    "distance_nm": 3772,
+    "distance_source": "routes_json",
+    "origin": "Newcastle (Australia)",
+    "origin_lat": -32.917,
+    "origin_lat_ref": 32.917,
+    "origin_lat_used": 32.917,
+    "origin_lon": 151.8,
+    "origin_lon_used": 151.8
+  },
+  "prophet_metrics": {
+    "models": {
+      "bci": {
+        "cv_mape_pct": null,
+        "heldout_mape_pct": null,
+        "model_path": "backend/forecasting/model_bci.pkl",
+        "model_type": null,
+        "status": "missing"
+      },
+      "bdi": {
+        "cv_mape_pct": 19.10924498014168,
+        "heldout_mape_pct": 3.9748196391849135,
+        "model_path": "backend/forecasting/model_bdi.pkl",
+        "model_type": "prophet",
+        "status": "ok"
+      },
+      "bhsi": {
+        "cv_mape_pct": null,
+        "heldout_mape_pct": null,
+        "model_path": "backend/forecasting/model_bhsi.pkl",
+        "model_type": null,
+        "status": "missing"
+      },
+      "bpi": {
+        "cv_mape_pct": null,
+        "heldout_mape_pct": null,
+        "model_path": "backend/forecasting/model_bpi.pkl",
+        "model_type": null,
+        "status": "missing"
+      },
+      "bsi": {
+        "cv_mape_pct": null,
+        "heldout_mape_pct": null,
+        "model_path": "backend/forecasting/model_bsi.pkl",
+        "model_type": null,
+        "status": "missing"
+      }
+    }
+  },
+  "pytest": {
+    "collected_count": 0,
+    "command": [
+      ".venv/bin/pytest",
+      "-q"
+    ],
+    "failed_count": 0,
+    "passed_count": 0,
+    "returncode": 5,
+    "stderr": "",
+    "stdout": "\nno tests ran in 0.00s\n"
+  },
+  "recommendation_feasibility": {
+    "rate_lookup": {
+      "bdi": 21.8,
+      "capesize": 28.5,
+      "handysize": 14.2,
+      "panamax": 22.1,
+      "supramax": 18.7
+    },
+    "rate_lookup_source": "backend/vessel_recommender/recommend.py demonstration mock_rates",
+    "runs": [
+      {
+        "by_class": {
+          "Capesize": {
+            "feasible_count": 0,
+            "infeasible_count": 30
+          },
+          "Handysize": {
+            "feasible_count": 0,
+            "infeasible_count": 30
+          },
+          "Panamax": {
+            "feasible_count": 0,
+            "infeasible_count": 30
+          },
+          "Supramax": {
+            "feasible_count": 0,
+            "infeasible_count": 30
+          }
+        },
+        "by_lane": {
+          "Hampton Roads (USA) -> Dhamra": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Hampton Roads (USA) -> Gangavaram": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Hampton Roads (USA) -> Gopalpur": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Hampton Roads (USA) -> Haldia": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Hampton Roads (USA) -> Paradip": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Hampton Roads (USA) -> Visakhapatnam": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Nacala (Mozambique) -> Dhamra": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Nacala (Mozambique) -> Gangavaram": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Nacala (Mozambique) -> Gopalpur": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Nacala (Mozambique) -> Haldia": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Nacala (Mozambique) -> Paradip": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Nacala (Mozambique) -> Visakhapatnam": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Newcastle (Australia) -> Dhamra": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Newcastle (Australia) -> Gangavaram": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Newcastle (Australia) -> Gopalpur": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Newcastle (Australia) -> Haldia": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Newcastle (Australia) -> Paradip": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Newcastle (Australia) -> Visakhapatnam": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Tanjung Bara (Indonesia) -> Dhamra": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Tanjung Bara (Indonesia) -> Gangavaram": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Tanjung Bara (Indonesia) -> Gopalpur": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Tanjung Bara (Indonesia) -> Haldia": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Tanjung Bara (Indonesia) -> Paradip": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Tanjung Bara (Indonesia) -> Visakhapatnam": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Vostochny (Russia) -> Dhamra": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Vostochny (Russia) -> Gangavaram": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Vostochny (Russia) -> Gopalpur": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Vostochny (Russia) -> Haldia": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Vostochny (Russia) -> Paradip": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Vostochny (Russia) -> Visakhapatnam": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          }
+        },
+        "cargo_qty_t": 100000,
+        "class_count": 4,
+        "evaluation_count": 120,
+        "feasible_count": 0,
+        "haldia": {
+          "by_class": {
+            "Capesize": {
+              "feasible_count": 0,
+              "infeasible_count": 5
+            },
+            "Handysize": {
+              "feasible_count": 0,
+              "infeasible_count": 5
+            },
+            "Panamax": {
+              "feasible_count": 0,
+              "infeasible_count": 5
+            },
+            "Supramax": {
+              "feasible_count": 0,
+              "infeasible_count": 5
+            }
+          },
+          "by_origin": {
+            "Hampton Roads (USA)": {
+              "feasible_count": 0,
+              "infeasible_count": 4
+            },
+            "Nacala (Mozambique)": {
+              "feasible_count": 0,
+              "infeasible_count": 4
+            },
+            "Newcastle (Australia)": {
+              "feasible_count": 0,
+              "infeasible_count": 4
+            },
+            "Tanjung Bara (Indonesia)": {
+              "feasible_count": 0,
+              "infeasible_count": 4
+            },
+            "Vostochny (Russia)": {
+              "feasible_count": 0,
+              "infeasible_count": 4
+            }
+          },
+          "evaluation_count": 20,
+          "feasible_count": 0,
+          "infeasible_count": 20,
+          "lane_count": 5
+        },
+        "infeasible_count": 120,
+        "lane_count": 30
+      },
+      {
+        "by_class": {
+          "Capesize": {
+            "feasible_count": 0,
+            "infeasible_count": 30
+          },
+          "Handysize": {
+            "feasible_count": 25,
+            "infeasible_count": 5
+          },
+          "Panamax": {
+            "feasible_count": 0,
+            "infeasible_count": 30
+          },
+          "Supramax": {
+            "feasible_count": 0,
+            "infeasible_count": 30
+          }
+        },
+        "by_lane": {
+          "Hampton Roads (USA) -> Dhamra": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Hampton Roads (USA) -> Gangavaram": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Hampton Roads (USA) -> Gopalpur": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Hampton Roads (USA) -> Haldia": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Hampton Roads (USA) -> Paradip": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Hampton Roads (USA) -> Visakhapatnam": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Nacala (Mozambique) -> Dhamra": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Nacala (Mozambique) -> Gangavaram": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Nacala (Mozambique) -> Gopalpur": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Nacala (Mozambique) -> Haldia": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Nacala (Mozambique) -> Paradip": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Nacala (Mozambique) -> Visakhapatnam": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Newcastle (Australia) -> Dhamra": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Newcastle (Australia) -> Gangavaram": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Newcastle (Australia) -> Gopalpur": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Newcastle (Australia) -> Haldia": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Newcastle (Australia) -> Paradip": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Newcastle (Australia) -> Visakhapatnam": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Tanjung Bara (Indonesia) -> Dhamra": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Tanjung Bara (Indonesia) -> Gangavaram": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Tanjung Bara (Indonesia) -> Gopalpur": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Tanjung Bara (Indonesia) -> Haldia": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Tanjung Bara (Indonesia) -> Paradip": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Tanjung Bara (Indonesia) -> Visakhapatnam": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Vostochny (Russia) -> Dhamra": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Vostochny (Russia) -> Gangavaram": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Vostochny (Russia) -> Gopalpur": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Vostochny (Russia) -> Haldia": {
+            "feasible_classes": [],
+            "feasible_count": 0,
+            "infeasible_classes": [
+              "Capesize",
+              "Handysize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 4
+          },
+          "Vostochny (Russia) -> Paradip": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          },
+          "Vostochny (Russia) -> Visakhapatnam": {
+            "feasible_classes": [
+              "Handysize"
+            ],
+            "feasible_count": 1,
+            "infeasible_classes": [
+              "Capesize",
+              "Panamax",
+              "Supramax"
+            ],
+            "infeasible_count": 3
+          }
+        },
+        "cargo_qty_t": 30000,
+        "class_count": 4,
+        "evaluation_count": 120,
+        "feasible_count": 25,
+        "haldia": {
+          "by_class": {
+            "Capesize": {
+              "feasible_count": 0,
+              "infeasible_count": 5
+            },
+            "Handysize": {
+              "feasible_count": 0,
+              "infeasible_count": 5
+            },
+            "Panamax": {
+              "feasible_count": 0,
+              "infeasible_count": 5
+            },
+            "Supramax": {
+              "feasible_count": 0,
+              "infeasible_count": 5
+            }
+          },
+          "by_origin": {
+            "Hampton Roads (USA)": {
+              "feasible_count": 0,
+              "infeasible_count": 4
+            },
+            "Nacala (Mozambique)": {
+              "feasible_count": 0,
+              "infeasible_count": 4
+            },
+            "Newcastle (Australia)": {
+              "feasible_count": 0,
+              "infeasible_count": 4
+            },
+            "Tanjung Bara (Indonesia)": {
+              "feasible_count": 0,
+              "infeasible_count": 4
+            },
+            "Vostochny (Russia)": {
+              "feasible_count": 0,
+              "infeasible_count": 4
+            }
+          },
+          "evaluation_count": 20,
+          "feasible_count": 0,
+          "infeasible_count": 20,
+          "lane_count": 5
+        },
+        "infeasible_count": 95,
+        "lane_count": 30
+      }
+    ]
+  },
+  "tracked_hygiene_violations": {
+    "all_code_md": [
+      "ALL_CODE.md"
+    ],
+    "csv_name_normalization": "Casefold basename, replace each [^a-z0-9]+ run with '_', then strip leading/trailing '_'.",
+    "duplicate_normalized_csv_names": [
+      {
+        "normalized_name": "baltic_dry_index_historical_data_csv",
+        "paths": [
+          "data/raw/Baltic Dry Index Historical Data.csv",
+          "data/raw/Baltic_Dry_Index_Historical_Data.csv"
+        ]
+      }
+    ],
+    "pkl": [
+      "backend/forecasting/model_bdi.pkl"
+    ],
+    "pyc": []
+  }
+}
