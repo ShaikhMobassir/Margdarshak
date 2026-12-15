@@ -618,6 +618,13 @@ div, input, select, textarea, .stTabs, [data-baseweb="tab"] {
 </style>
 """
 
+def _format_usd_or_na(value_usd, decimals=2, suffix=""):
+    """Format an explicit USD value without inventing missing rate/cost data."""
+    if value_usd is None:
+        return "N/A"
+    return f"${value_usd:,.{decimals}f}{suffix}"
+
+
 # Helper function to generate an inline SVG sparkline
 def make_sparkline_svg(values, width=120, height=24, color="#0D9488"):
     """Generate a clean, lightweight inline SVG polyline sparkline."""
@@ -928,7 +935,7 @@ def _run_decision_engine(cargo_qty, origin, destination, horizon_days, origin_po
         "forecast_engine": "Prophet",
         "horizon_days": horizon_days,
         "avg_bdi_forecast": round(avg_bdi, 2),
-        "rate_lookup": rate_lookup,
+        "rate_lookup": rate_lookup_usd_per_day,
         "sub_index_averages": sub_index_rates,
         "route_type": "international",
         "origin_country": origin_ports[origin].get("country", "Unknown"),
@@ -1146,12 +1153,14 @@ def display_consolidated_dashboard(data, cargo_qty, origin, destination, horizon
     start_date = forecast[0]["ds"] if forecast else "N/A"
     end_date = forecast[-1]["ds"] if forecast else "N/A"
 
-    # Per-class rates bar
-    rate_lookup = meta.get("rate_lookup", {})
+    # Only display explicitly supplied USD/day charter rates; index points are
+    # never converted or presented as freight rates.
+    rate_lookup_usd_per_day = meta.get("rate_lookup", {})
     rate_chips = []
     for k in ["capesize", "panamax", "supramax", "handysize"]:
-        if k in rate_lookup:
-            rate_chips.append(f"<strong>{k.upper()}</strong>: ${rate_lookup[k]:.2f}/t")
+        rate_usd_per_day = rate_lookup_usd_per_day.get(k)
+        if rate_usd_per_day is not None:
+            rate_chips.append(f"<strong>{k.upper()}</strong>: ${rate_usd_per_day:.2f}/day")
     rate_summary_html = " &nbsp;|&nbsp; ".join(rate_chips) if rate_chips else ""
 
     # Clean Scenario Summary (Directly above tabs) - Theme Neutral
@@ -1415,18 +1424,18 @@ def display_consolidated_dashboard(data, cargo_qty, origin, destination, horizon
         for v in vessels:
             v_class = v.get("vessel_class", "")
             sub_idx = v.get("rate_index", "BDI")
-            r_per_t = v.get("rate_per_tonne", 0.0)
-            day_rate = v.get("daily_charter_rate", 0)
-            tot_cost = v.get("total_cost", 0)
+            r_per_t = v.get("rate_per_tonne")
+            day_rate = v.get("daily_charter_rate")
+            tot_cost = v.get("total_cost")
             is_feas = v.get("feasible", False)
 
             rate_rows.append({
                 "Vessel Class": v_class,
                 "Capacity Range": f"{v.get('dwt_min', 0):,} – {v.get('dwt_max', 0):,} DWT",
                 "Baltic Sub-Index": sub_idx,
-                "Freight Rate ($/t)": f"${r_per_t:.2f}/t",
-                "Daily Charter Rate": f"${day_rate:,}/day" if day_rate else "N/A",
-                "Est. Voyage Cost": f"${tot_cost:,.0f}" if tot_cost else "N/A",
+                "Freight Rate ($/t)": _format_usd_or_na(r_per_t, suffix="/t"),
+                "Daily Charter Rate": _format_usd_or_na(day_rate, decimals=0, suffix="/day"),
+                "Est. Voyage Cost": _format_usd_or_na(tot_cost, decimals=0),
                 "Feasibility": "FEASIBLE" if is_feas else "INFEASIBLE (See Tab 2)",
             })
         st.dataframe(pd.DataFrame(rate_rows), use_container_width=True, hide_index=True)
@@ -1533,15 +1542,22 @@ def display_consolidated_dashboard(data, cargo_qty, origin, destination, horizon
         if feasible:
             rows = []
             for v in feasible:
+                rate_per_tonne_usd = v.get("rate_per_tonne")
+                rate_per_tonne_label = _format_usd_or_na(rate_per_tonne_usd, suffix="/t")
+                if rate_per_tonne_usd is not None:
+                    rate_per_tonne_label += f" ({v.get('rate_index', '')})"
+
                 rows.append({
                     "Vessel Class": v["vessel_class"],
                     "Capacity (DWT)": f"{v['dwt_min']:,} – {v['dwt_max']:,} MT",
                     "Draft / Beam / LOA": f"{v['draft_m']}m / {v.get('beam_m', '-')}m / {v['loa_m']}m",
                     "Sea Days": f"{v.get('sea_days', v.get('voyage_days', '-'))} d",
                     "Berth Days": f"{v.get('berth_days', '-')} d",
-                    "Charter Day Rate": f"${v.get('daily_charter_rate', 0):,}/day" if v.get('daily_charter_rate') else "N/A",
-                    "Total Voyage Cost": f"${v['total_cost']:,.0f}" if v.get("total_cost") else "N/A",
-                    "Freight Rate ($/t)": f"${v.get('rate_per_tonne', 0):.2f}/t ({v.get('rate_index', '')})",
+                    "Charter Day Rate": _format_usd_or_na(
+                        v.get("daily_charter_rate"), decimals=0, suffix="/day"
+                    ),
+                    "Total Voyage Cost": _format_usd_or_na(v.get("total_cost"), decimals=0),
+                    "Freight Rate ($/t)": rate_per_tonne_label,
                     "Allocation Status": "FEASIBLE",
                 })
             st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
