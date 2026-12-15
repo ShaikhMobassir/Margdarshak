@@ -14,8 +14,8 @@ def check_idle_time_risk(recommended_vessel_spec, cargo_qty_tonnes, forecast_dat
     1. Under-utilization: if cargo / dwt_max < 80%, suggests a smaller vessel
        or splitting cargo.
     2. Declining market: if the average forecast in the first half of the horizon
-       is more than 5% higher than the second half, recommends a multiple-voyage
-       contract instead of repeated spot fixtures.
+       is more than 5% higher than the second half, recommends repeated spot
+       fixtures instead of long-term contracts.
 
     Args:
         recommended_vessel_spec: Dict with vessel specs (must have 'dwt_max')
@@ -61,8 +61,8 @@ def check_idle_time_risk(recommended_vessel_spec, cargo_qty_tonnes, forecast_dat
                     "message": (
                         f"Market rates are trending down ({decline_pct:.1f}% decline "
                         f"from first to second half of forecast horizon). "
-                        f"Consider a multiple-voyage contract (COA) instead of "
-                        f"repeated spot fixtures to lock in current rates."
+                        f"Consider repeated spot fixtures rather than long-term "
+                        f"contracts to avoid locking in rates above the falling market."
                     ),
                 })
             elif decline_pct < -5:
@@ -73,8 +73,8 @@ def check_idle_time_risk(recommended_vessel_spec, cargo_qty_tonnes, forecast_dat
                     "message": (
                         f"Market rates are trending up ({abs(decline_pct):.1f}% increase "
                         f"from first to second half of forecast horizon). "
-                        f"Spot fixtures may offer better rates than locking in a "
-                        f"long-term contract now."
+                        f"Consider a multiple-voyage contract (COA) or period "
+                        f"contract to lock in current rates before they rise further."
                     ),
                 })
 
