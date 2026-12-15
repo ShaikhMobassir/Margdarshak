@@ -2,9 +2,9 @@
 Data cleaning script for Baltic Dry Index historical data.
 
 Loads raw CSV export (2020-2026), parses dates explicitly as day-first (%d-%m-%Y),
-cleans numeric Price values (strips commas/quotes), sorts chronologically (oldest first),
-resamples to daily frequency with forward-fill for gaps, and saves cleaned result
-to data/processed/bdi_clean.csv.
+cleans numeric Price values (strips commas/quotes), deduplicates and sorts observed
+Monday-Friday trading days chronologically, and saves the result to
+data/processed/bdi_clean.csv without filling calendar gaps.
 """
 
 import os
@@ -56,24 +56,17 @@ def clean_bdi_data(raw_path, output_path):
     # Filter only required columns
     df = df[["date", "bdi"]].dropna(subset=["date", "bdi"])
 
-    # Sort chronologically (oldest to newest)
+    # Preserve one row per observed trading day, sorted oldest to newest
+    df = df.drop_duplicates(subset=["date"], keep="first")
+    df = df[df["date"].dt.dayofweek < 5]
     df = df.sort_values("date").reset_index(drop=True)
-
-    # Set date as index for daily resampling
-    df = df.set_index("date")
-
-    # Resample to daily frequency and forward-fill weekend/holiday gaps
-    df = df.resample("D").ffill()
-
-    # Drop any leading NaNs before first recorded date
-    df = df.dropna(subset=["bdi"])
-
-    # Reset index so date is a column
-    df = df.reset_index()
 
     # Sanity checks
     assert (df["bdi"] > 0).all(), "ERROR: Negative or zero BDI values found after cleaning!"
     assert not df["bdi"].isna().any(), "ERROR: NaN BDI values remain after cleaning!"
+    assert df["date"].is_unique, "ERROR: Duplicate dates remain after cleaning!"
+    assert df["date"].is_monotonic_increasing, "ERROR: Dates are not chronologically sorted!"
+    assert (df["date"].dt.dayofweek < 5).all(), "ERROR: Weekend dates remain after cleaning!"
 
     # Save to processed directory
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
@@ -112,7 +105,7 @@ if __name__ == "__main__":
 
     cleaned_df = clean_bdi_data(raw_path, output_path)
     print(f"\n[OK] Cleaned data saved successfully to {output_path}")
-    print(f"   Total rows (daily resampled): {len(cleaned_df):,}")
+    print(f"   Total rows (observed trading days): {len(cleaned_df):,}")
     print(f"   Date range: {cleaned_df['date'].min().strftime('%d-%b-%Y')} to {cleaned_df['date'].max().strftime('%d-%b-%Y')}")
     print(f"   BDI value range: {cleaned_df['bdi'].min():,.0f} to {cleaned_df['bdi'].max():,.0f} BDI (latest: {cleaned_df['bdi'].iloc[-1]:,.0f} BDI)")
     print(f"   Columns: {list(cleaned_df.columns)}")
