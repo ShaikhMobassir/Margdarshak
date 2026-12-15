@@ -15,32 +15,14 @@ PROJECT_ROOT = os.path.dirname(BACKEND_DIR)
 MODEL_DIR = os.path.join(PROJECT_ROOT, "artifacts")
 
 
-# Documented vessel-class freight rate multipliers relative to composite BDI.
-# Based on standard dry bulk charter market relationships:
-# Capesize (BCI): 1.25x (higher rate operating leverage and $/tonne proxy on heavy ore/coal voyages)
-# Panamax (BPI): 1.05x (benchmark mid-size bulk carrier, closely tracking composite index)
-# Supramax (BSI): 0.95x (geared bulkers with handy self-discharge flexibility)
-# Handysize (BHSI): 0.85x (smaller coastal parcel trades)
-VESSEL_CLASS_MULTIPLIERS = {
-    "capesize": 1.25,
-    "bci": 1.25,
-    "panamax": 1.05,
-    "bpi": 1.05,
-    "supramax": 0.95,
-    "bsi": 0.95,
-    "handysize": 0.85,
-    "bhsi": 0.85,
-}
-
-
 def get_forecast(vessel_class="bdi", horizon_days=90):
     """
     Load the trained model and generate forecast for the specified horizon.
 
     Args:
         vessel_class: Which index to forecast ("bdi", "bci", "bpi", "bsi", "bhsi",
-                      or vessel class name). Maps to model_<vessel_class>.pkl or
-                      derives from composite BDI using documented empirical multipliers.
+                      or vessel class name). Maps to model_<vessel_class>.pkl.
+                      Forecast values remain in index points.
         horizon_days: Number of days to forecast into the future.
 
     Returns:
@@ -50,18 +32,6 @@ def get_forecast(vessel_class="bdi", horizon_days=90):
     model_path = os.path.join(MODEL_DIR, f"model_{vessel_key}.pkl")
 
     if not os.path.exists(model_path):
-        if vessel_key in VESSEL_CLASS_MULTIPLIERS and vessel_key != "bdi":
-            mult = VESSEL_CLASS_MULTIPLIERS[vessel_key]
-            bdi_forecast = get_forecast("bdi", horizon_days)
-            return [
-                {
-                    "ds": p["ds"],
-                    "yhat": max(round(p["yhat"] * mult, 2), 0.0),
-                    "yhat_lower": max(round(p["yhat_lower"] * mult, 2), 0.0),
-                    "yhat_upper": max(round(p["yhat_upper"] * mult, 2), 0.0),
-                }
-                for p in bdi_forecast
-            ]
         raise FileNotFoundError(
             f"Model not found at {model_path}. Run train_model.py first."
         )

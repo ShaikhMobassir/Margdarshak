@@ -117,7 +117,7 @@ def find_optimal_entry_window(
     min_window = min(windows, key=lambda x: x["avg_rate"])
 
     # Step 3: Candidate pool within 5% of minimum expected cost
-    cost_threshold = min_window["avg_rate"] * 1.05
+    cost_threshold = min_window["avg_rate"] * 1.05  # unit-whitelist: +5% near-optimal cost threshold
     near_optimal_pool = [w for w in windows if w["avg_rate"] <= cost_threshold]
 
     # Find the candidate within 5% cost pool that offers the lowest volatility

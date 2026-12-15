@@ -47,7 +47,7 @@ def train_prophet(df, col_name, model_path, mcmc=False, cps=0.1):
         "weekly_seasonality": True,
         "daily_seasonality": False,
         "changepoint_prior_scale": cps,
-        "interval_width": 0.85
+        "interval_width": 0.85  # unit-whitelist: Prophet 85% prediction-interval width
     }
     
     if mcmc:
@@ -122,7 +122,7 @@ def tune_prophet(df, col_name):
             weekly_seasonality=True,
             daily_seasonality=False,
             changepoint_prior_scale=cps,
-            interval_width=0.85
+            interval_width=0.85  # unit-whitelist: Prophet 85% prediction-interval width
         )
         model.fit(prophet_df)
         

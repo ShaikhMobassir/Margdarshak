@@ -852,24 +852,25 @@ def _run_decision_engine(cargo_qty, origin, destination, horizon_days, origin_po
     }
 
     avg_bdi = sum(p["yhat"] for p in forecast_data) / len(forecast_data)
-    bdi_rate = avg_bdi / 100
 
-    rate_lookup = {"bdi": round(bdi_rate, 2)}
+    # Keep index points separate from explicit USD/day charter-rate inputs.
+    rate_lookup_usd_per_day = {"bdi": None}
     sub_index_rates = {}
 
     for vessel_class, index_name in sub_index_map.items():
         try:
             sub_forecast = get_forecast(index_name, horizon_days)
             avg_sub = sum(p["yhat"] for p in sub_forecast) / len(sub_forecast)
-            rate = avg_sub / 100
-            rate_lookup[vessel_class] = round(rate, 2)
+            rate_lookup_usd_per_day[vessel_class] = None
             sub_index_rates[index_name.upper()] = round(avg_sub, 2)
         except FileNotFoundError:
-            rate_lookup[vessel_class] = bdi_rate
+            rate_lookup_usd_per_day[vessel_class] = None
             sub_index_rates[index_name.upper()] = None
 
     # Step 3: Vessel recommendation
-    vessel_recommendations = recommend_vessel(cargo_qty, origin, destination, rate_lookup)
+    vessel_recommendations = recommend_vessel(
+        cargo_qty, origin, destination, rate_lookup_usd_per_day
+    )
 
     # Step 4: Idle-time flags
     idle_time_flags = []
@@ -1261,9 +1262,9 @@ def display_consolidated_dashboard(data, cargo_qty, origin, destination, horizon
                 f'<div class="timing-reasoning">{mt_reasoning}</div>'
                 f'<div style="display: flex; gap: 24px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(148, 163, 184, 0.2);">'
                 f'<div class="timing-metric">'
-                f'<span class="timing-metric-label">Expected Window Rate</span>'
-                f'<span class="timing-metric-val">{mt_rate:,.0f} <span style="font-size: 0.8rem; color: var(--text-color, #94A3B8); opacity: 0.8; font-weight: 500;">BDI</span></span>'
-                f'<span class="timing-metric-sub">~${mt_rate/100:.2f}/t proxy</span>'
+                f'<span class="timing-metric-label">Expected Window Index</span>'
+                f'<span class="timing-metric-val">{mt_rate:,.0f} <span style="font-size: 0.8rem; color: var(--text-color, #94A3B8); opacity: 0.8; font-weight: 500;">BDI points</span></span>'
+                f'<span class="timing-metric-sub">Forecast index; not a charter rate</span>'
                 f'</div>'
                 f'<div class="timing-metric">'
                 f'<span class="timing-metric-label">Horizon Cost Advantage</span>'

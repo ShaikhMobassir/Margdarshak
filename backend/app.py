@@ -157,26 +157,25 @@ async def recommend(
     }
 
     avg_bdi = sum(p["yhat"] for p in forecast_data) / len(forecast_data)
-    bdi_rate = avg_bdi / 100  # $/tonne proxy from composite BDI
 
-    rate_lookup = {"bdi": round(bdi_rate, 2)}
-    sub_index_rates = {}  # For metadata reporting
+    # Index points are not charter rates. Voyage economics require an explicit
+    # USD/day quote and remain unavailable when no such quote is supplied.
+    rate_lookup_usd_per_day = {"bdi": None}
+    sub_index_rates = {}  # Forecast sub-index values, in index points
 
     for vessel_class, index_name in sub_index_map.items():
         try:
             sub_forecast = get_forecast(index_name, horizon_days)
             avg_sub = sum(p["yhat"] for p in sub_forecast) / len(sub_forecast)
-            rate = avg_sub / 100  # $/tonne proxy
-            rate_lookup[vessel_class] = round(rate, 2)
+            rate_lookup_usd_per_day[vessel_class] = None
             sub_index_rates[index_name.upper()] = round(avg_sub, 2)
         except FileNotFoundError:
-            # Sub-index model not trained — fall back to composite BDI
-            rate_lookup[vessel_class] = bdi_rate
+            rate_lookup_usd_per_day[vessel_class] = None
             sub_index_rates[index_name.upper()] = None
 
-    # Step 3: Vessel recommendation (with per-class rates & voyage economics)
+    # Step 3: Vessel recommendation (with explicit USD/day rate inputs)
     vessel_recommendations = recommend_vessel(
-        cargo_qty, origin, destination, rate_lookup
+        cargo_qty, origin, destination, rate_lookup_usd_per_day
     )
 
     # Step 4: Idle-time flags (for the top feasible vessel, if any)

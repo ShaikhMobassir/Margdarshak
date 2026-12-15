@@ -191,7 +191,7 @@ VESSEL_CLASS_TO_INDEX = {
 }
 
 
-def recommend_vessel(cargo_qty_tonnes, origin_port, dest_port, rate_lookup):
+def recommend_vessel(cargo_qty_tonnes, origin_port, dest_port, rate_lookup_usd_per_day):
     """
     Recommend vessels for a given international cargo route using voyage economics.
 
@@ -199,7 +199,7 @@ def recommend_vessel(cargo_qty_tonnes, origin_port, dest_port, rate_lookup):
         cargo_qty_tonnes: Amount of cargo in tonnes
         origin_port: Name of overseas origin port (from origin_ports.json)
         dest_port: Name of Indian East Coast destination port (from ports.json)
-        rate_lookup: Dict mapping vessel class (lowercase) to $/tonne rate or charter rate proxy,
+        rate_lookup_usd_per_day: Dict mapping vessel class (lowercase) to an explicit USD/day charter rate,
                      e.g. {"capesize": 39.83, "panamax": 33.46, "supramax": 30.27,
                            "handysize": 27.08, "bdi": 31.86}
 
@@ -281,31 +281,28 @@ def recommend_vessel(cargo_qty_tonnes, origin_port, dest_port, rate_lookup):
         all_reasons = port_reasons + capacity_reasons
         feasible = port_feasible and capacity_match
 
-        # Look up the per-vessel-class rate multiplier
+        # Look up an explicit daily charter rate; never infer units from magnitude.
         vessel_key = vessel_name.lower()  # e.g. "capesize", "panamax"
-        if vessel_key in rate_lookup:
-            rate_input = rate_lookup[vessel_key]
+        if vessel_key in rate_lookup_usd_per_day:
+            rate_input_usd_per_day = rate_lookup_usd_per_day[vessel_key]
             rate_index = VESSEL_CLASS_TO_INDEX.get(vessel_name, "bdi")
         else:
-            rate_input = rate_lookup.get("bdi", 0)
+            rate_input_usd_per_day = rate_lookup_usd_per_day.get("bdi")
             rate_index = "bdi"
 
-        # Daily charter rate ($/day)
-        # If rate_input is in $/tonne proxy format (e.g. 14.0 - 45.0),
-        # convert to standard daily charter hire ($/day, e.g. $14,000 - $45,000/day)
-        if rate_input < 1000:
-            daily_charter_rate = round(rate_input * 1000)
-        else:
-            daily_charter_rate = round(rate_input)
+        daily_charter_rate = (
+            round(rate_input_usd_per_day)
+            if rate_input_usd_per_day is not None
+            else None
+        )
 
-        # Voyage economics cost calculation:
-        # Total voyage cost = daily charter rate * total turnaround days (sea + berth + congestion)
-        if feasible:
+        # Voyage economics require an explicit USD/day charter rate.
+        if feasible and daily_charter_rate is not None:
             total_cost = round(daily_charter_rate * total_voyage_days)
             rate_per_tonne = round(total_cost / cargo_qty_tonnes, 2)
         else:
             total_cost = None
-            rate_per_tonne = round(rate_input, 2)
+            rate_per_tonne = None
 
         # Check port verification status
         unverified_ports = []
@@ -397,7 +394,11 @@ if __name__ == "__main__":
         for r in results:
             status = "FEASIBLE" if r["feasible"] else "INFEASIBLE"
             cost_str = f"${r['total_cost']:,.0f}" if r["total_cost"] else "N/A"
-            rate_str = f"${r['rate_per_tonne']}/t (${r['daily_charter_rate']:,}/day)"
+            rate_str = (
+                f"${r['rate_per_tonne']}/t (${r['daily_charter_rate']:,}/day)"
+                if r["rate_per_tonne"] is not None and r["daily_charter_rate"] is not None
+                else "Charter-rate economics unavailable (USD/day rate not provided)"
+            )
             print(f"    {r['vessel_class']:12s} [{status}] Rate: {rate_str:30s} Total Cost: {cost_str}")
             if r["reasons"]:
                 for reason in r["reasons"]:
