@@ -28,13 +28,11 @@ _PROJECT_ROOT = os.path.dirname(_FRONTEND_DIR)
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from backend.forecasting.forecast import get_forecast
-from backend.vessel_recommender.recommend import recommend_vessel, load_reference_data, load_routes_data
+from backend.service import check_idle_time_risk, get_forecast, recommend_vessel
 from backend.rules.risk_flags import compute_risk_flags
 from backend.rules.seasonal_risk import compute_seasonal_risk
 from backend.rules.fx_risk import compute_fx_risk
 from backend.rules.composite_risk import compute_composite_risk, evaluate_idle_time_risk
-from backend.rules.idle_time import check_idle_time_risk
 from backend.rules.market_timing import find_optimal_entry_window
 
 # Page configuration - strictly zero emoji
