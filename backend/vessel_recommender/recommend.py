@@ -3,8 +3,8 @@ Vessel Recommender module.
 
 Pure deterministic logic — no ML/training needed.
 Checks vessel feasibility against port constraints (draft, LOA, beam)
-and cargo capacity, then models voyage economics using calculated Haversine
-route distances (with 1.10x real-route factor), port berth times (handling rates),
+and cargo capacity, then models voyage economics using cached maritime route
+distances (Haversine fallback with 1.10x real-route factor), port berth times (handling rates),
 demonstration congestion estimates, and vessel daily charter rates.
 
 Origin ports (overseas loading ports) and destination ports (Indian East
@@ -27,13 +27,13 @@ ROUTES_PATH = os.path.join(PROJECT_ROOT, "data", "reference", "routes.json")
 
 def haversine_nm(lat1, lon1, lat2, lon2):
     """Compute great-circle distance between two coordinates in nautical miles."""
-    R_km = 6371.0
+    radius_nm = 3440.065
     lat1, lon1, lat2, lon2 = map(radians, [lat1, lon1, lat2, lon2])
     dlat = lat2 - lat1
     dlon = lon2 - lon1
     a = sin(dlat / 2) ** 2 + cos(lat1) * cos(lat2) * sin(dlon / 2) ** 2
     c = 2 * atan2(sqrt(a), sqrt(1 - a))
-    return round((R_km * c) / 1.852)
+    return round(radius_nm * c)
 
 
 def load_reference_data():
@@ -189,20 +189,20 @@ def recommend_vessel(cargo_qty_tonnes, origin_port, dest_port, rate_lookup):
 
     # Determine route distances and voyage parameters
     speed_knots = 13.0
-    adjustment_factor = 1.10
 
     if origin_port in routes_data and dest_port in routes_data[origin_port]:
         route_info = routes_data[origin_port][dest_port]
         distance_nm = route_info.get("distance_nm", 0)
-        adjusted_distance_nm = route_info.get("adjusted_distance_nm", round(distance_nm * adjustment_factor))
+        adjustment_factor = route_info.get("adjustment_factor", 1.0)
+        adjusted_distance_nm = route_info.get("adjusted_distance_nm", distance_nm)
         speed_knots = route_info.get("speed_knots", 13.0)
     else:
         # Compute on the fly via Haversine if route entry is absent
+        adjustment_factor = 1.10
         orig = origin_ports_data.get(origin_port, {})
         dest = dest_ports_data.get(dest_port, {})
         if "lat" in orig and "lat" in dest:
-            lat1 = orig.get("lat_ref", orig["lat"])
-            distance_nm = haversine_nm(lat1, orig["lon"], dest["lat"], dest["lon"])
+            distance_nm = haversine_nm(orig["lat"], orig["lon"], dest["lat"], dest["lon"])
             adjusted_distance_nm = round(distance_nm * adjustment_factor)
         else:
             distance_nm = 4000
