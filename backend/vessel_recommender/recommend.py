@@ -59,6 +59,28 @@ def load_routes_data():
     return {}
 
 
+def _loaded_draft_m(vessel_spec, cargo_qty_tonnes=None):
+    """Estimate loaded draft without exceeding the full-load reference draft.
+
+    Reference ballast drafts support a simple partial-load screening
+    interpolation. Their JSON provenance identifies whether they are verified
+    or engineering estimates. If cargo or ballast data is unavailable, retain
+    the conservative full-load draft check.
+    """
+    full_load_draft_m = vessel_spec["draft_m"]
+    ballast_draft_m = vessel_spec.get("ballast_draft_m")
+    if cargo_qty_tonnes is None or ballast_draft_m is None:
+        return full_load_draft_m
+
+    cargo_fraction = min(
+        max(cargo_qty_tonnes / vessel_spec["dwt_max"], 0.0),
+        1.0,
+    )
+    return ballast_draft_m + (
+        full_load_draft_m - ballast_draft_m
+    ) * cargo_fraction
+
+
 def check_feasibility(vessel_name, vessel_spec, origin_port, dest_port,
                       origin_ports_data, dest_ports_data, cargo_qty_tonnes=None):
     """
@@ -84,13 +106,14 @@ def check_feasibility(vessel_name, vessel_spec, origin_port, dest_port,
         Tuple of (bool feasible, list of reason strings if not feasible)
     """
     reasons = []
+    vessel_draft_m = _loaded_draft_m(vessel_spec, cargo_qty_tonnes)
 
     # Check origin port constraints (overseas loading port)
     if origin_port in origin_ports_data:
         origin = origin_ports_data[origin_port]
-        if vessel_spec["draft_m"] > origin["max_draft_m"]:
+        if vessel_draft_m > origin["max_draft_m"]:
             reasons.append(
-                f"Vessel draft ({vessel_spec['draft_m']}m) exceeds "
+                f"Vessel draft ({vessel_draft_m:.2f}m) exceeds "
                 f"{origin_port} max draft ({origin['max_draft_m']}m)"
             )
         if vessel_spec["loa_m"] > origin["max_loa_m"]:
@@ -123,9 +146,9 @@ def check_feasibility(vessel_name, vessel_spec, origin_port, dest_port,
     # Check destination port constraints (Indian East Coast port)
     if dest_port in dest_ports_data:
         dest = dest_ports_data[dest_port]
-        if vessel_spec["draft_m"] > dest["max_draft_m"]:
+        if vessel_draft_m > dest["max_draft_m"]:
             reasons.append(
-                f"Vessel draft ({vessel_spec['draft_m']}m) exceeds "
+                f"Vessel draft ({vessel_draft_m:.2f}m) exceeds "
                 f"{dest_port} max draft ({dest['max_draft_m']}m)"
             )
         if vessel_spec["loa_m"] > dest["max_loa_m"]:
