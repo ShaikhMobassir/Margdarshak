@@ -23,7 +23,7 @@ def get_forecast(vessel_class="bdi", horizon_days=90):
         vessel_class: Which index to forecast ("bdi", "bci", "bpi", "bsi", "bhsi",
                       or vessel class name). Maps to model_<vessel_class>.pkl.
                       Forecast values remain in index points.
-        horizon_days: Number of days to forecast into the future.
+        horizon_days: Number of future business-day observations to forecast.
 
     Returns:
         List of dicts: [{ds, yhat, yhat_lower, yhat_upper}, ...]
@@ -51,7 +51,7 @@ def get_forecast(vessel_class="bdi", horizon_days=90):
 
 def _forecast_prophet(model, horizon_days):
     """Generate forecast using Prophet model."""
-    future = model.make_future_dataframe(periods=horizon_days)
+    future = model.make_future_dataframe(periods=horizon_days, freq="B")
     forecast = model.predict(future)
 
     # Return only future dates (beyond training data)
@@ -82,11 +82,11 @@ def _forecast_sarimax(model_data, horizon_days):
     predicted = forecast.predicted_mean
     conf_int = forecast.conf_int(alpha=0.15)  # 85% interval to match Prophet's interval_width=0.85
 
-    # Build future dates
-    future_dates = pd.date_range(
-        start=last_date + pd.Timedelta(days=1),
+    # Build future trading-day labels without synthetic weekend forecasts.
+    future_dates = pd.bdate_range(
+        start=pd.Timestamp(last_date) + pd.offsets.BDay(1),
         periods=horizon_days,
-        freq="D"
+        freq="B"
     )
 
     results = []

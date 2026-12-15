@@ -1,0 +1,81 @@
+"""Regression tests for BDI forecast dates, units, and evaluation metadata."""
+
+import json
+import math
+from pathlib import Path
+import sys
+
+import pandas as pd
+import pytest
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT))
+
+from backend.forecasting.forecast import get_forecast
+
+
+DATA_PATH = PROJECT_ROOT / "data" / "processed" / "bdi_clean.csv"
+METADATA_PATH = PROJECT_ROOT / "artifacts" / "model_bdi.meta.json"
+FORECAST_HORIZON_DAYS = 30
+
+
+@pytest.fixture(scope="module")
+def bdi_forecast():
+    return get_forecast("bdi", horizon_days=FORECAST_HORIZON_DAYS)
+
+
+def test_forecast_contains_only_business_days(bdi_forecast):
+    assert len(bdi_forecast) == FORECAST_HORIZON_DAYS
+
+    dates = [pd.Timestamp(row["ds"]) for row in bdi_forecast]
+    assert all(date.weekday() < 5 for date in dates)
+    assert dates == sorted(set(dates))
+
+
+def test_metadata_has_calendar_window_and_holdout_evaluation():
+    metadata = json.loads(METADATA_PATH.read_text())
+    source_dates = pd.to_datetime(pd.read_csv(DATA_PATH)["date"])
+    data_end = source_dates.max()
+    expected_window_start = data_end - pd.DateOffset(years=3)
+
+    train_start = pd.Timestamp(metadata["train_start"])
+    train_end = pd.Timestamp(metadata["train_end"])
+    assert pd.Timestamp(metadata["training_window_start"]) == expected_window_start
+    assert pd.Timestamp(metadata["data_end"]) == data_end
+    assert expected_window_start <= train_start <= train_end <= data_end
+
+    evaluation = metadata["evaluation"]
+    assert evaluation["method"] == "fixed_origin_holdout"
+    assert 30 <= evaluation["holdout_trading_days"] <= 60
+    assert evaluation["train_row_count"] == metadata["row_count"]
+    assert evaluation["test_row_count"] == evaluation["holdout_trading_days"]
+
+    evaluation_train_start = pd.Timestamp(evaluation["train_start"])
+    evaluation_train_end = pd.Timestamp(evaluation["train_end"])
+    test_start = pd.Timestamp(evaluation["test_start"])
+    test_end = pd.Timestamp(evaluation["test_end"])
+    assert evaluation_train_start == train_start
+    assert evaluation_train_end == train_end
+    assert evaluation_train_start <= evaluation_train_end < test_start <= test_end <= data_end
+
+    metric_names = ("mae_index_points", "rmse_index_points", "mape_pct")
+    for result in (evaluation["model"], evaluation["naive_last_value_baseline"]):
+        for name in metric_names:
+            assert isinstance(result[name], (int, float))
+            assert math.isfinite(result[name])
+            assert result[name] >= 0
+
+    baseline_value = evaluation["naive_last_value_baseline"]["last_value_index_points"]
+    assert isinstance(baseline_value, (int, float))
+    assert math.isfinite(baseline_value)
+    assert baseline_value >= 0
+
+
+def test_forecast_values_are_finite_bdi_index_points(bdi_forecast):
+    for row in bdi_forecast:
+        assert set(row) == {"ds", "yhat", "yhat_lower", "yhat_upper"}
+        values = [row["yhat"], row["yhat_lower"], row["yhat_upper"]]
+        assert all(isinstance(value, (int, float)) for value in values)
+        assert all(math.isfinite(value) for value in values)
+        assert 0 <= row["yhat_lower"] <= row["yhat"] <= row["yhat_upper"]

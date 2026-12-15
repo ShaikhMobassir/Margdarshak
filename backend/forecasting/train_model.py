@@ -11,6 +11,7 @@ import time
 import pickle
 import argparse
 import json
+import numpy as np
 import pandas as pd
 import warnings
 warnings.filterwarnings("ignore")
@@ -21,6 +22,8 @@ BACKEND_DIR = os.path.dirname(SCRIPT_DIR)
 PROJECT_ROOT = os.path.dirname(BACKEND_DIR)
 DATA_PATH = os.path.join(PROJECT_ROOT, "data", "processed", "bdi_clean.csv")
 MODEL_DIR = os.path.join(PROJECT_ROOT, "artifacts")
+TRAINING_WINDOW_YEARS = 3
+HOLDOUT_TRADING_DAYS = 45
 
 USE_PROPHET = False
 
@@ -145,6 +148,60 @@ def tune_prophet(df, col_name):
     return best_cps
 
 
+def regression_metrics(actual, predicted):
+    """Return forecast errors in BDI index points and MAPE in percent."""
+    actual = np.asarray(actual, dtype=float)
+    predicted = np.asarray(predicted, dtype=float)
+    if actual.ndim != 1 or predicted.shape != actual.shape or actual.size == 0:
+        raise ValueError("Evaluation actual and predicted values must be non-empty, aligned vectors.")
+    if not np.all(np.isfinite(actual)) or not np.all(np.isfinite(predicted)):
+        raise ValueError("Evaluation actual and predicted values must be finite.")
+
+    errors = predicted - actual
+    nonzero_actual = actual != 0
+    mape_pct = None
+    if np.any(nonzero_actual):
+        mape_pct = float(np.mean(np.abs(errors[nonzero_actual] / actual[nonzero_actual])) * 100)
+
+    return {
+        "mae_index_points": float(np.mean(np.abs(errors))),
+        "rmse_index_points": float(np.sqrt(np.mean(np.square(errors)))),
+        "mape_pct": mape_pct,
+    }
+
+
+def evaluate_holdout(model, engine, train_df, test_df, col_name):
+    """Evaluate a fixed-origin holdout against a naive last-value baseline."""
+    if engine == "prophet":
+        future = test_df[["date"]].rename(columns={"date": "ds"})
+        predicted = model.predict(future)["yhat"].to_numpy(dtype=float)
+    else:
+        forecast = model.get_forecast(steps=len(test_df))
+        predicted = np.asarray(forecast.predicted_mean, dtype=float)
+
+    # Match the non-negative point forecasts returned by the serving module.
+    predicted = np.maximum(predicted, 0)
+    actual = test_df[col_name].to_numpy(dtype=float)
+    last_value = float(train_df[col_name].iloc[-1])
+    baseline = np.full(len(test_df), last_value, dtype=float)
+
+    return {
+        "method": "fixed_origin_holdout",
+        "holdout_trading_days": len(test_df),
+        "train_start": train_df["date"].min().strftime("%Y-%m-%d"),
+        "train_end": train_df["date"].max().strftime("%Y-%m-%d"),
+        "train_row_count": len(train_df),
+        "test_start": test_df["date"].min().strftime("%Y-%m-%d"),
+        "test_end": test_df["date"].max().strftime("%Y-%m-%d"),
+        "test_row_count": len(test_df),
+        "model": regression_metrics(actual, predicted),
+        "naive_last_value_baseline": {
+            "last_value_index_points": last_value,
+            **regression_metrics(actual, baseline),
+        },
+    }
+
+
 def train(col_name="bdi", mcmc=False, tune=False):
     """Train a model on the specified column."""
     os.makedirs(MODEL_DIR, exist_ok=True)
@@ -155,14 +212,27 @@ def train(col_name="bdi", mcmc=False, tune=False):
         print(f"   [SKIP] Column '{col_name}' not found in data.")
         return None
 
-    # For datasets with long histories, train on the recent ~3 years (1095 days)
-    # up to the end of the historical training data to capture the prevailing market regime
-    # and avoid negative trend extrapolation from distant macro shocks
-    if len(df) > 1095:
-        df = df.tail(1095).reset_index(drop=True)
+    df = df.sort_values("date").reset_index(drop=True)
+    data_end = df["date"].max()
+    if pd.isna(data_end):
+        raise ValueError("Training data must contain at least one valid date.")
 
-    # Set aside the last 30 days as a held-out test set
-    train_df = df.iloc[:-30].reset_index(drop=True)
+    # Use an explicit calendar window so missing weekend/trading rows cannot
+    # silently extend a fixed-row training window beyond the intended regime.
+    training_window_start = data_end - pd.DateOffset(years=TRAINING_WINDOW_YEARS)
+    df = df.loc[
+        (df["date"] >= training_window_start) & (df["date"] <= data_end)
+    ].reset_index(drop=True)
+
+    if len(df) <= HOLDOUT_TRADING_DAYS:
+        raise ValueError(
+            f"Need more than {HOLDOUT_TRADING_DAYS} rows in the training window "
+            "for holdout evaluation."
+        )
+
+    # The final observed trading rows remain completely unseen during fitting/tuning.
+    train_df = df.iloc[:-HOLDOUT_TRADING_DAYS].reset_index(drop=True)
+    test_df = df.iloc[-HOLDOUT_TRADING_DAYS:].reset_index(drop=True)
 
     model_path = os.path.join(MODEL_DIR, f"model_{col_name}.pkl")
 
@@ -176,15 +246,19 @@ def train(col_name="bdi", mcmc=False, tune=False):
         model = train_sarimax(train_df, col_name, model_path)
         engine = "sarimax"
 
+    evaluation = evaluate_holdout(model, engine, train_df, test_df, col_name)
     metadata = {
         "train_start": train_df["date"].min().strftime("%Y-%m-%d"),
         "train_end": train_df["date"].max().strftime("%Y-%m-%d"),
         "row_count": len(train_df),
         "engine": engine,
+        "training_window_start": training_window_start.strftime("%Y-%m-%d"),
+        "data_end": data_end.strftime("%Y-%m-%d"),
+        "evaluation": evaluation,
     }
     meta_path = os.path.join(MODEL_DIR, f"model_{col_name}.meta.json")
     with open(meta_path, "w") as f:
-        json.dump(metadata, f, indent=2)
+        json.dump(metadata, f, indent=2, allow_nan=False)
         f.write("\n")
 
     print(f"   [OK] Training metadata saved to {meta_path}")
