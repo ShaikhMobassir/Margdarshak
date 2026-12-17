@@ -247,10 +247,19 @@ def train(col_name="bdi", mcmc=False, tune=False):
         engine = "sarimax"
 
     evaluation = evaluate_holdout(model, engine, train_df, test_df, col_name)
+
+    # Preserve the fixed-origin evaluation above, then fit the production model
+    # on every row in the calendar window so serving starts after data_end.
+    print("   [INFO] Refitting production model on the full training window...")
+    if engine == "prophet":
+        model = train_prophet(df, col_name, model_path, mcmc=mcmc, cps=cps)
+    else:
+        model = train_sarimax(df, col_name, model_path)
+
     metadata = {
-        "train_start": train_df["date"].min().strftime("%Y-%m-%d"),
-        "train_end": train_df["date"].max().strftime("%Y-%m-%d"),
-        "row_count": len(train_df),
+        "train_start": df["date"].min().strftime("%Y-%m-%d"),
+        "train_end": df["date"].max().strftime("%Y-%m-%d"),
+        "row_count": len(df),
         "engine": engine,
         "training_window_start": training_window_start.strftime("%Y-%m-%d"),
         "data_end": data_end.strftime("%Y-%m-%d"),

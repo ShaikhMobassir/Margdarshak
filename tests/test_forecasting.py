@@ -25,11 +25,16 @@ def bdi_forecast():
     return get_forecast("bdi", horizon_days=FORECAST_HORIZON_DAYS)
 
 
-def test_forecast_contains_only_business_days(bdi_forecast):
+def test_forecast_contains_only_business_days_after_data_end(bdi_forecast):
     assert len(bdi_forecast) == FORECAST_HORIZON_DAYS
 
+    source_dates = pd.to_datetime(pd.read_csv(DATA_PATH)["date"])
+    data_end = source_dates.max()
+    assert data_end == pd.Timestamp("2026-09-01")
+
     dates = [pd.Timestamp(row["ds"]) for row in bdi_forecast]
-    assert all(date.weekday() < 5 for date in dates)
+    assert min(dates) > data_end
+    assert sum(date.weekday() >= 5 for date in dates) == 0
     assert dates == sorted(set(dates))
 
 
@@ -43,12 +48,15 @@ def test_metadata_has_calendar_window_and_holdout_evaluation():
     train_end = pd.Timestamp(metadata["train_end"])
     assert pd.Timestamp(metadata["training_window_start"]) == expected_window_start
     assert pd.Timestamp(metadata["data_end"]) == data_end
-    assert expected_window_start <= train_start <= train_end <= data_end
+    assert expected_window_start <= train_start <= train_end == data_end
+    assert metadata["row_count"] > 0
 
     evaluation = metadata["evaluation"]
     assert evaluation["method"] == "fixed_origin_holdout"
     assert 30 <= evaluation["holdout_trading_days"] <= 60
-    assert evaluation["train_row_count"] == metadata["row_count"]
+    assert metadata["row_count"] == (
+        evaluation["train_row_count"] + evaluation["test_row_count"]
+    )
     assert evaluation["test_row_count"] == evaluation["holdout_trading_days"]
 
     evaluation_train_start = pd.Timestamp(evaluation["train_start"])
@@ -56,8 +64,8 @@ def test_metadata_has_calendar_window_and_holdout_evaluation():
     test_start = pd.Timestamp(evaluation["test_start"])
     test_end = pd.Timestamp(evaluation["test_end"])
     assert evaluation_train_start == train_start
-    assert evaluation_train_end == train_end
-    assert evaluation_train_start <= evaluation_train_end < test_start <= test_end <= data_end
+    assert evaluation_train_end < train_end
+    assert evaluation_train_start <= evaluation_train_end < test_start <= test_end == data_end
 
     metric_names = ("mae_index_points", "rmse_index_points", "mape_pct")
     for result in (evaluation["model"], evaluation["naive_last_value_baseline"]):

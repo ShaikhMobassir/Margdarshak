@@ -1080,7 +1080,7 @@ def main():
             help="Forward projection window in calendar days",
             key="sb_horizon"
         )
-        run_query = st.button("RUN DECISION ENGINE", type="primary", use_container_width=True, key="sb_run_btn")
+        run_query = st.button("RUN DECISION ENGINE", type="primary", width="stretch", key="sb_run_btn")
 
         st.markdown("---")
         st.markdown("### ROUTE CONSTRAINTS")
@@ -1362,7 +1362,7 @@ def display_consolidated_dashboard(data, cargo_qty, origin, destination, horizon
                 gridColor="rgba(148, 163, 184, 0.15)"
             )
 
-            st.altair_chart(forecast_chart, use_container_width=True)
+            st.altair_chart(forecast_chart, width="stretch")
             chart_rendered = True
 
         except Exception:
@@ -1374,7 +1374,7 @@ def display_consolidated_dashboard(data, cargo_qty, origin, destination, horizon
                 "yhat_lower": "Lower (85%)",
                 "yhat_upper": "Upper (85%)",
             })
-            st.line_chart(fallback_df[["Forecast", "Lower (85%)", "Upper (85%)"]], color=["#0D9488", "#94A3B8", "#94A3B8"], use_container_width=True)
+            st.line_chart(fallback_df[["Forecast", "Lower (85%)", "Upper (85%)"]], color=["#0D9488", "#94A3B8", "#94A3B8"], width="stretch")
 
         # Forecast Summary Metrics
         mcol1, mcol2, mcol3 = st.columns(3)
@@ -1438,7 +1438,7 @@ def display_consolidated_dashboard(data, cargo_qty, origin, destination, horizon
                 "Est. Voyage Cost": _format_usd_or_na(tot_cost, decimals=0),
                 "Feasibility": "FEASIBLE" if is_feas else "INFEASIBLE (See Tab 2)",
             })
-        st.dataframe(pd.DataFrame(rate_rows), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(rate_rows), width="stretch", hide_index=True)
 
         st.markdown("<div style='margin-bottom: 20px;'></div>", unsafe_allow_html=True)
 
@@ -1560,7 +1560,7 @@ def display_consolidated_dashboard(data, cargo_qty, origin, destination, horizon
                     "Freight Rate ($/t)": rate_per_tonne_label,
                     "Allocation Status": "FEASIBLE",
                 })
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
         # 3. Feasibility Reasons & Infeasible Vessels Expander
         if infeasible:
@@ -1685,7 +1685,7 @@ def display_consolidated_dashboard(data, cargo_qty, origin, destination, horizon
                     tooltip={"html": "<strong>{name}</strong><br>{distance}"},
                     map_style=None
                 )
-                st.pydeck_chart(deck, use_container_width=True)
+                st.pydeck_chart(deck, width="stretch")
 
             except Exception as e:
                 st.info(f"Route: {origin} ({origin_lat:.2f}N, {origin_lon:.2f}E) → {destination} ({dest_lat:.2f}N, {dest_lon:.2f}E)")
@@ -2013,12 +2013,12 @@ def display_consolidated_dashboard(data, cargo_qty, origin, destination, horizon
                     labelFontSize=11, titleFontSize=12, gridColor="rgba(148, 163, 184, 0.15)"
                 )
 
-                st.altair_chart(vol_chart, use_container_width=True)
+                st.altair_chart(vol_chart, width="stretch")
 
             except Exception:
                 fallback_chart_df = vol_df.set_index("date")
                 fallback_chart_df["Moderate Threshold (15%)"] = 15.0
-                st.line_chart(fallback_chart_df[["volatility_pct", "Moderate Threshold (15%)"]], color=["#0D9488", "#D97706"], use_container_width=True)
+                st.line_chart(fallback_chart_df[["volatility_pct", "Moderate Threshold (15%)"]], color=["#0D9488", "#D97706"], width="stretch")
 
         # 4. Contracting Strategy & Fleet Utilization Guidance
         if idle_flags:
@@ -2063,7 +2063,7 @@ def display_consolidated_dashboard(data, cargo_qty, origin, destination, horizon
                         "Severity Tier": df_item["tier"].upper(),
                         "Advisory": df_item["message"],
                     })
-                st.dataframe(pd.DataFrame(flag_rows), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(flag_rows), width="stretch", hide_index=True)
             else:
                 st.write("All forecast dates remain below the 15% volatility threshold.")
 
