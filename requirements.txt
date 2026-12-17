@@ -11,3 +11,7 @@ holidays==0.103
 matplotlib==3.11.1
 pillow==12.3.0
 tqdm==4.70.0
+
+statsmodels==0.15.0
+lightgbm==4.7.0
+scikit-learn==1.10.0
