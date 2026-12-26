@@ -43,6 +43,8 @@ def get_forecast(vessel_class="bdi", horizon_days=90):
 
     if model_type == "prophet":
         return _forecast_prophet(model_data["model"], horizon_days)
+    elif model_type == "arima":
+        return _forecast_arima(model_data, horizon_days)
     elif model_type == "sarimax":
         return _forecast_sarimax(model_data, horizon_days)
     else:
@@ -64,6 +66,26 @@ def _forecast_prophet(model, horizon_days):
         yhat_upper = max(round(float(row["yhat_upper"]), 2), 0)
         results.append({
             "ds": row["ds"].strftime("%Y-%m-%d"),
+            "yhat": yhat,
+            "yhat_lower": yhat_lower,
+            "yhat_upper": yhat_upper,
+        })
+
+    return results
+
+
+def _forecast_arima(model_data, horizon_days):
+    """Generate forecast using ARIMAModelAdapter (80% intervals, BDI index points)."""
+    model = model_data["model"]
+    forecast = model.predict(horizon_days)
+
+    results = []
+    for _, row in forecast.iterrows():
+        yhat = max(round(float(row["yhat"]), 2), 0)
+        yhat_lower = max(round(float(row["yhat_lower"]), 2), 0)
+        yhat_upper = max(round(float(row["yhat_upper"]), 2), 0)
+        results.append({
+            "ds": pd.Timestamp(row["ds"]).strftime("%Y-%m-%d"),
             "yhat": yhat,
             "yhat_lower": yhat_lower,
             "yhat_upper": yhat_upper,

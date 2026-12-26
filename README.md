@@ -2,7 +2,7 @@
 
 A decision-support dashboard for logistics teams importing bulk cargo (e.g. coal) by ship from overseas (Australia, Mozambique, Indonesia, Russia, USA) to India's East Coast ports. Given a cargo quantity, overseas origin port, and Indian destination port, the system returns:
 
-1. **Freight-rate forecast** (next ~90 days) with 85% confidence bands
+1. **Freight-rate forecast** (next ~90 days) with 80% confidence bands
 2. **Ranked vessel class recommendations** with estimated cost
 3. **Risk warnings** for market volatility
 4. **Idle-time / contracting-strategy advice**
@@ -72,10 +72,9 @@ sih26006/
 ├── backend/
 │   ├── app.py                          # FastAPI orchestration layer
 │   ├── forecasting/
-│   │   ├── train_model.py              # Model training (Prophet)
+│   │   ├── train_model.py              # Model training (ARIMA default; Prophet opt-in)
 │   │   ├── validate.py                 # Cross-validation & MAPE
-│   │   ├── forecast.py                 # Forecast serving
-│   │   └── model_bdi.pkl               # Trained model artifact
+│   │   └── forecast.py                 # Forecast serving
 │   ├── vessel_recommender/
 │   │   └── recommend.py                # Feasibility & cost ranking
 │   └── rules/
@@ -85,6 +84,9 @@ sih26006/
 │       ├── composite_risk.py           # Weighted composite scoring engine
 │       ├── idle_time.py                # Fleet utilization & parcel geometry (10% weight)
 │       └── market_timing.py            # Optimal 7-day charter entry window
+├── artifacts/                          # Gitignored trained artifacts
+│   ├── model_bdi.pkl                   # Trained model artifact
+│   └── model_bdi.meta.json             # Training and holdout evaluation metadata
 ├── frontend/
 │   └── streamlit_app.py                # Streamlit dashboard
 ├── Procfile                            # Deployment start command
@@ -135,15 +137,19 @@ Total turnaround turnaround time includes:
 
 ## Forecasting
 
-- **Engine:** Prophet (Facebook/Meta's time-series forecasting library)
-- **Configuration:** yearly + weekly seasonality, automated `changepoint_prior_scale` hyperparameter grid search, 85% confidence interval.
-- **Validation:** 
-  - **Cross-Validation:** Evaluated via Prophet cross-validation (initial=365 days, period=30 days, horizon=14 days).
-  - **Held-Out Test Set:** The last 30 days of available data are held out and never shown to the model during training or cross-validation. An independent MAPE is reported on this set.
-- **Bayesian Sampling (MCMC):** Full Bayesian posterior sampling (MCMC) is available via the `--mcmc` flag for `train_model.py`. This provides robust parameter estimation but is slower, so it remains an opt-in mode over the MAP default.
-- **Sub-Index Modeling:** Class-specific forecasting via Baltic sub-index multipliers (Capesize 1.25x BCI, Panamax 1.05x BPI, Supramax 0.95x BSI, Handysize 0.85x BHSI).
+- **Engine:** ARIMA (`ARIMAModelAdapter`), promoted from the Stage 2 walk-forward benchmark as the default production engine (`engine="arima"`); Prophet remains available via explicit `--engine prophet` opt-in.
+- **Configuration:** 80% prediction intervals; ARIMA order selected by bounded AIC grid search over `(p, 1, q)` with `p, q ∈ {0, 1, 2}`.
+- **Training & Evaluation:**
+  - **Validation:** A 45-trading-day fixed-origin holdout is evaluated against naive last-value persistence and recorded in `artifacts/model_bdi.meta.json`.
+  - **Production Refit:** After holdout evaluation, the final ARIMA model is refit on the full clean BDI series through `2026-09-01`; forecasts start strictly on the next trading day (`2026-09-02`).
+  - **Prophet Opt-In:** `--engine prophet` retains the 3-year calendar training window; `--mcmc` (Prophet only) enables full Bayesian posterior sampling.
+- **Sub-Index / Units:** Forecasts remain strictly in composite BDI index points; no fabricated vessel-class multipliers are applied.
 - **Future Enhancements:** 
   - **Bunker Fuel Price Regressor:** A documented stub exists (`backend/forecasting/fuel_regressor.py`) to incorporate VLSFO prices as a model regressor. It is deliberately left unconnected and unimplemented until genuine historical fuel price data (`data/raw/vlsfo_price_historical.csv`) is provided, maintaining the project's standard against using fabricated/synthetic data for features.
+
+### Stage 2 Walk-Forward Benchmark
+
+`docs/STAGE2_BENCHMARK.md` compares 5 models (`naive`, `ets`, `arima`, `prophet`, `lightgbm`) across 8 shared origins at horizons h=5, 20, and 45 trading days (step=60, min_train_rows=750, n_splits=8). **ARIMA** was selected to replace **Prophet** based on interval calibration and average error: ARIMA achieved **83.1%** empirical 80% PI coverage (+3.1 pp vs 80%) and **0.951** average relative MAE vs. Naive, while Prophet achieved 70.1% coverage (-9.9 pp under-coverage). Full tables and protocol details: `docs/STAGE2_BENCHMARK.md`.
 
 ---
 
@@ -181,7 +187,7 @@ Overall Composite Tier Classification:
 
 | Criterion | Nominal Weight | Underlying Data Source | Methodology & Decision Logic |
 |---|---|---|---|
-| **Market Volatility** | **40%** | Baltic Dry Index (BDI) via Prophet Forecasting Model | Measures forward uncertainty spread: $\frac{\text{Upper Band} - \text{Lower Band}}{\text{Forecast Rate}} \times 100$. Identifies dates where uncertainty exceeds the 15% corporate threshold, computes horizon trend slope, and determines the first action cutoff date. |
+| **Market Volatility** | **40%** | Baltic Dry Index (BDI) via ARIMA Forecasting Model | Measures forward uncertainty spread: $\frac{\text{Upper Band} - \text{Lower Band}}{\text{Forecast Rate}} \times 100$. Identifies dates where uncertainty exceeds the 15% corporate threshold, computes horizon trend slope, and determines the first action cutoff date. |
 | **Seasonal / Cyclone Risk** | **30%** | **India Meteorological Department (IMD) / RSMC New Delhi** Tropical Cyclone Landfall Climatology ([rsmcnewdelhi.imd.gov.in](https://rsmcnewdelhi.imd.gov.in/landfall.php)) | Evaluates historical Bay of Bengal tropical cyclone landfall frequency for Indian East Coast destination ports. Over 60% of Bay of Bengal cyclones strike the East Coast during the post-monsoon (Oct–Dec) and pre-monsoon (Apr–Jun) seasons. High risk (Score 75) triggers if the horizon overlaps the state's historical peak landfall month (Odisha/West Bengal peak in October; Andhra Pradesh peaks in November; Tamil Nadu peaks in December). *Disclosed: Climatological historical baseline, not live weather radar.* |
 | **Currency / FX Risk (USD/INR)** | **20%** | **Frankfurter API (Live)** ([api.frankfurter.dev](https://api.frankfurter.dev)) | Ocean freight is quoted in USD; Indian end-users settle in INR. Rupee depreciation between fixture agreement and laycan payment increases effective landed cost. Fetches fresh live exchange rates at request time and computes a 30-day rolling standard deviation of daily % changes: Low (<0.30%), Moderate (0.30%–0.60%), High (≥0.60%). If the live API is unreachable or times out, synthetic data is **never** fabricated; status is marked `data_unavailable` and its 20% weight is proportionally re-allocated across active criteria. |
 | **Fleet Utilization & Idle-Time** | **10%** | Vessel specifications & voyage parcel sizing geometry | Assesses dead-freight penalties from cargo parcel sizing relative to vessel DWT (<60% High, <80% Moderate) and downward freight market momentum. Suggests spot vs Contract of Affreightment (COA) positioning. |
@@ -195,7 +201,7 @@ The 40 / 30 / 20 / 10 weighting allocation is disclosed as an **operational star
 
 ### 3. Architectural Design Distinction: Live FX API vs. Static Forecasting Data
 The system makes a deliberate architectural distinction between how freight rate forecasting and currency volatility risk are sourced:
-- **ML Forecasting Models (BDI / Freight Rates):** Static historical data is appropriate for training machine-learning models (Prophet / autoregressive Ridge regression). The model ingests multi-year historical time-series, learns cyclical day-of-week/monthly harmonics, and projects **forward** mathematically into the 90-day future horizon.
+- **ML Forecasting Models (BDI / Freight Rates):** Static historical data is appropriate for training machine-learning models (ARIMA / autoregressive time-series models). The model ingests multi-year historical time-series, learns cyclical and autoregressive structure, and projects **forward** mathematically into the 90-day future horizon.
 - **Rolling Risk Metrics (Currency / FX Volatility):** A rolling volatility indicator measures current regime turbulence ($std$ of daily % changes over the trailing 30-day window). If this relied on a static downloaded CSV file, the calculation would measure volatility from the most recent 30 days *in that file*—meaning as real time advances past the file's download date, the metric would freeze in an increasingly stale historical window, rendering it operationally misleading.
 - **The Solution:** A live API call to the open-source **Frankfurter API** (`https://api.frankfurter.dev`) is executed at request time. It requires no API key or paid subscription, sources official central bank reference rates, and guarantees that every dashboard evaluation reflects genuine, current currency volatility.
 - **Graceful Network Degradation:** If the live network call fails (e.g. offline environment or >10s timeout), the system never fabricates synthetic currency numbers. Instead, it reports `data_unavailable` and proportionally re-allocates the 20% weight across the active criteria:
