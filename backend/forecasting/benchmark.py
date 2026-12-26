@@ -315,6 +315,7 @@ def evaluate_models(
 
 
 def _default_model_factories():
+    from backend.forecasting.lgbm_model import LightGBMQuantileAdapter
     from backend.forecasting.models import (
         ARIMAModelAdapter,
         ETSModelAdapter,
@@ -326,6 +327,7 @@ def _default_model_factories():
         "ets": ETSModelAdapter,
         "arima": ARIMAModelAdapter,
         "prophet": ProphetModelAdapter,
+        "lightgbm": LightGBMQuantileAdapter,
     }
 
 
