@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 from statistics import NormalDist
@@ -10,9 +11,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from backend.forecasting.benchmark import (
     NaivePersistenceModel,
+    _comparison_table,
     evaluate_models,
     generate_splits,
     load_bdi_series,
+    render_benchmark_markdown,
+    save_benchmark_json,
 )
 from backend.forecasting.metrics import (
     interval_coverage,
@@ -31,6 +35,88 @@ def _synthetic_df(periods=1700):
             "y": np.linspace(1000.0, 2500.0, periods),
         }
     )
+
+
+def _synthetic_benchmark_results():
+    periods = 1300
+    splits = generate_splits(_synthetic_df(periods=periods))
+    origins = list(dict.fromkeys(split["origin"] for split in splits))
+    model_specs = {
+        "naive": {
+            "mae": {5: 10.0, 20: 20.0, 45: 30.0},
+            "coverage": 0.80,
+            "width": 100.0,
+            "runtime": 0.01,
+        },
+        "ets": {
+            "mae": {5: 9.0, 20: 18.0, 45: 27.0},
+            "coverage": 0.91,
+            "width": 130.0,
+            "runtime": 0.5,
+        },
+        "arima": {
+            "mae": {5: 8.0, 20: 16.0, 45: 24.0},
+            "coverage": 0.81,
+            "width": 115.0,
+            "runtime": 1.2,
+        },
+        "prophet": {
+            "mae": {5: 11.0, 20: 22.0, 45: 33.0},
+            "coverage": 0.55,
+            "width": 95.0,
+            "runtime": 2.0,
+        },
+        "lightgbm": {
+            "mae": {5: 7.0, 20: 17.0, 45: 25.0},
+            "coverage": 0.68,
+            "width": 80.0,
+            "runtime": 0.3,
+        },
+    }
+
+    results = {}
+    for model_name, spec in model_specs.items():
+        records = []
+        for split in splits:
+            horizon = split["horizon"]
+            model_mae = spec["mae"][horizon]
+            records.append(
+                {
+                    "horizon": horizon,
+                    "split": origins.index(split["origin"]) + 1,
+                    "train_start": split["train"]["ds"].iloc[0],
+                    "train_end": split["train"]["ds"].iloc[-1],
+                    "test_start": split["test"]["ds"].iloc[0],
+                    "test_end": split["test"]["ds"].iloc[-1],
+                    "train_rows": len(split["train"]),
+                    "test_rows": len(split["test"]),
+                    "mae": model_mae,
+                    "rmse": model_mae * 1.2,
+                    "mape": model_mae / 10.0,
+                    "mase": model_mae / 10.0,
+                    "interval_coverage": spec["coverage"],
+                    "interval_mean_width": spec["width"],
+                }
+            )
+        per_split = pd.DataFrame.from_records(records)
+        grouped = per_split.groupby("horizon", sort=False)
+        aggregated = grouped[
+            [
+                "mae",
+                "rmse",
+                "mape",
+                "mase",
+                "interval_coverage",
+                "interval_mean_width",
+            ]
+        ].mean().reset_index()
+        aggregated.insert(1, "n_splits", grouped.size().to_numpy(dtype=int))
+        results[model_name] = {
+            "per_split": per_split,
+            "aggregated": aggregated,
+            "runtime_seconds": spec["runtime"],
+        }
+    return results
 
 
 def test_metrics_exact_math():
@@ -432,3 +518,203 @@ def test_evaluation_rejects_invalid_point_predictions(mutation, message):
             horizons=(5, 20),
             n_splits=1,
         )
+
+
+def test_relative_mae_vs_naive_math():
+    results = _synthetic_benchmark_results()
+
+    comparison = _comparison_table(results)
+    naive = comparison.loc[comparison["model"] == "naive"].set_index("horizon")
+    arima = comparison.loc[comparison["model"] == "arima"].set_index("horizon")
+
+    assert naive["rel_mae_vs_naive"].tolist() == pytest.approx([1.0, 1.0, 1.0])
+    for horizon in (5, 20, 45):
+        expected = arima.loc[horizon, "mae"] / naive.loc[horizon, "mae"]
+        assert arima.loc[horizon, "rel_mae_vs_naive"] == pytest.approx(expected)
+        assert arima.loc[horizon, "rel_mae_vs_naive"] < 1.0
+
+    without_naive = {
+        name: result for name, result in results.items() if name != "naive"
+    }
+    assert "rel_mae_vs_naive" not in _comparison_table(without_naive).columns
+
+
+def test_save_benchmark_json_round_trip(tmp_path):
+    results = _synthetic_benchmark_results()
+    results["prophet"]["per_split"].loc[
+        results["prophet"]["per_split"].index[-1], "mape"
+    ] = np.nan
+    metadata = {
+        "data_path": "synthetic.csv",
+        "generated_at": pd.Timestamp("2026-12-26 12:30:00"),
+        "row_count_np": np.int64(1300),
+        "protocol": {
+            "n_splits": 8,
+            "horizons": [5, 20, 45],
+            "step": 60,
+            "min_train_rows": 750,
+        },
+    }
+    output_path = tmp_path / "nested" / "benchmark.json"
+
+    save_benchmark_json(results, output_path, metadata)
+
+    text = output_path.read_text(encoding="utf-8")
+    assert "NaN" not in text
+    assert "Infinity" not in text
+
+    def reject_constant(value):
+        raise AssertionError(f"Invalid JSON constant: {value}")
+
+    payload = json.loads(text, parse_constant=reject_constant)
+
+    assert payload["metadata"]["data_path"] == "synthetic.csv"
+    assert payload["metadata"]["generated_at"] == "2026-12-26T12:30:00"
+    assert payload["metadata"]["row_count_np"] == 1300
+    assert isinstance(payload["metadata"]["row_count_np"], int)
+
+    expected_splits = generate_splits(_synthetic_df(periods=1300))
+    h45_splits = [
+        split for split in expected_splits if split["horizon"] == 45
+    ]
+    expected_start = h45_splits[0]["train"]["ds"].iloc[0].date().isoformat()
+    expected_end = h45_splits[-1]["test"]["ds"].iloc[-1].date().isoformat()
+    assert payload["dataset"] == {
+        "row_count": 1300,
+        "start": expected_start,
+        "end": expected_end,
+    }
+
+    cutoffs = payload["cutoffs"]
+    assert cutoffs["train_start"] == (
+        h45_splits[0]["train"]["ds"].iloc[0].date().isoformat()
+    )
+    assert cutoffs["train_end"] == (
+        h45_splits[-1]["train"]["ds"].iloc[-1].date().isoformat()
+    )
+    assert cutoffs["h45_test_start"] == (
+        h45_splits[0]["test"]["ds"].iloc[0].date().isoformat()
+    )
+    assert cutoffs["h45_test_end"] == expected_end
+
+    origins = payload["origins"]
+    assert len(origins) == 8
+    for split_number, (origin, split) in enumerate(
+        zip(origins, h45_splits), start=1
+    ):
+        assert set(origin) == {
+            "split",
+            "train_start",
+            "train_end",
+            "max_horizon_test_start",
+            "max_horizon_test_end",
+        }
+        assert origin["split"] == split_number
+        assert origin["train_start"] == (
+            split["train"]["ds"].iloc[0].date().isoformat()
+        )
+        assert origin["train_end"] == (
+            split["train"]["ds"].iloc[-1].date().isoformat()
+        )
+        assert origin["max_horizon_test_start"] == (
+            split["test"]["ds"].iloc[0].date().isoformat()
+        )
+        assert origin["max_horizon_test_end"] == (
+            split["test"]["ds"].iloc[-1].date().isoformat()
+        )
+        assert isinstance(origin["train_end"], str)
+
+    assert set(payload["runtimes"]) == set(results)
+    assert payload["runtimes"]["arima"] == pytest.approx(1.2)
+    assert isinstance(payload["runtimes"]["arima"], float)
+
+    aggregated = payload["aggregated"]
+    assert len(aggregated) == 15
+    required_columns = {
+        "model",
+        "horizon",
+        "n_splits",
+        "mae",
+        "rmse",
+        "mape",
+        "mase",
+        "rel_mae_vs_naive",
+        "interval_coverage",
+        "interval_mean_width",
+        "runtime_seconds",
+    }
+    assert required_columns.issubset(aggregated[0])
+    arima_by_horizon = {
+        row["horizon"]: row for row in aggregated if row["model"] == "arima"
+    }
+    assert arima_by_horizon[5]["rel_mae_vs_naive"] == pytest.approx(0.8)
+    assert all(isinstance(row["horizon"], int) for row in aggregated)
+    assert all(isinstance(row["n_splits"], int) for row in aggregated)
+    assert all(isinstance(row["mae"], float) for row in aggregated)
+
+    per_split = payload["per_split"]
+    assert set(per_split) == set(results)
+    assert len(per_split["arima"]) == 24
+    first_record = per_split["arima"][0]
+    original_record = results["arima"]["per_split"].iloc[0]
+    assert first_record["horizon"] == 5
+    assert isinstance(first_record["train_start"], str)
+    assert pd.Timestamp(first_record["train_start"]) == original_record["train_start"]
+    assert pd.Timestamp(first_record["test_end"]) == original_record["test_end"]
+    assert isinstance(first_record["mae"], float)
+    assert per_split["prophet"][-1]["mape"] is None
+
+
+def test_render_benchmark_markdown_report():
+    results = _synthetic_benchmark_results()
+    metadata = {
+        "data_path": "synthetic.csv",
+        "protocol": {
+            "n_splits": 8,
+            "horizons": [5, 20, 45],
+            "step": 60,
+            "min_train_rows": 750,
+        },
+    }
+
+    report = render_benchmark_markdown(results, metadata)
+
+    assert isinstance(report, str)
+    assert "NaN" not in report
+    assert "8 shared origins" in report.lower()
+    assert "h=5, 20, 45" in report
+    assert "zero-leakage" in report.lower()
+    for header in (
+        "MAE",
+        "RMSE",
+        "MAPE %",
+        "MASE",
+        "Rel MAE vs Naive",
+        "80% PI Coverage",
+        "Mean PI Width",
+        "Runtime",
+    ):
+        assert header in report
+    for model_name in results:
+        assert model_name in report
+
+    winners = report.split("## Point-Accuracy Winners")[1].split("## ")[0]
+    assert "h=5" in winners and "lightgbm" in winners
+    assert "h=20" in winners and "arima" in winners
+    assert "h=45" in winners and "arima" in winners
+
+    calibration = report.split("## 80% Interval Calibration")[1].split("## ")[0]
+    assert "ARIMA" in calibration
+    assert "near-80%" in calibration
+    assert "LightGBM" in calibration
+    assert "under-coverage" in calibration
+    assert "ETS" in calibration
+    assert "over-coverage" in calibration
+    assert "81.0%" in calibration
+    assert "68.0%" in calibration
+    assert "91.0%" in calibration
+
+    recommendation = report.split("## Recommendation for S2.5")[1]
+    assert "arima" in recommendation.lower()
+    assert "Recommended model" in recommendation
+    assert "0.800" in recommendation
