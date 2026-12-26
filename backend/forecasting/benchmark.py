@@ -1,6 +1,9 @@
 """Walk-forward evaluation harness and naive persistence baseline."""
 
+import argparse
+import time
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from statistics import NormalDist
 
 import numpy as np
@@ -309,3 +312,112 @@ def evaluate_models(
     aggregated = grouped[METRIC_COLUMNS].mean().reset_index()
     aggregated.insert(1, "n_splits", grouped.size().to_numpy(dtype=int))
     return {"per_split": per_split, "aggregated": aggregated}
+
+
+def _default_model_factories():
+    from backend.forecasting.models import (
+        ARIMAModelAdapter,
+        ETSModelAdapter,
+        ProphetModelAdapter,
+    )
+
+    return {
+        "naive": NaivePersistenceModel,
+        "ets": ETSModelAdapter,
+        "arima": ARIMAModelAdapter,
+        "prophet": ProphetModelAdapter,
+    }
+
+
+def run_benchmark(
+    df,
+    model_factories=None,
+    horizons=(5, 20, 45),
+    n_splits=8,
+    step=60,
+    min_train_rows=750,
+    step_days=None,
+):
+    """Evaluate every named model factory on the same shared walk-forward splits."""
+    if model_factories is None:
+        model_factories = _default_model_factories()
+    if not isinstance(model_factories, Mapping) or not model_factories:
+        raise ValueError("model_factories must be a non-empty mapping.")
+
+    results = {}
+    for model_name, model_factory in model_factories.items():
+        if not isinstance(model_name, str) or not model_name:
+            raise ValueError("model_factories keys must be non-empty strings.")
+        if not callable(model_factory):
+            raise TypeError(f"model_factory for {model_name} must be callable.")
+        started_at = time.perf_counter()
+        evaluation = evaluate_models(
+            df,
+            model_factory,
+            horizons=horizons,
+            n_splits=n_splits,
+            step=step,
+            min_train_rows=min_train_rows,
+            step_days=step_days,
+        )
+        runtime_seconds = time.perf_counter() - started_at
+        model_result = dict(evaluation)
+        model_result["runtime_seconds"] = float(runtime_seconds)
+        results[model_name] = model_result
+    return results
+
+
+def _comparison_table(results):
+    frames = []
+    for model_name, result in results.items():
+        aggregated = result["aggregated"].copy()
+        aggregated.insert(0, "model", model_name)
+        aggregated["runtime_seconds"] = float(result["runtime_seconds"])
+        frames.append(aggregated)
+    return pd.concat(frames, ignore_index=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Run shared walk-forward forecasting benchmark."
+    )
+    parser.add_argument(
+        "--data",
+        default="data/processed/bdi_clean.csv",
+        help="Path to the cleaned BDI CSV file.",
+    )
+    parser.add_argument(
+        "--horizons",
+        default="5,20,45",
+        help="Comma-separated forecast horizons in trading days.",
+    )
+    parser.add_argument("--n-splits", type=int, default=8)
+    parser.add_argument("--step", type=int, default=60)
+    parser.add_argument("--min-train-rows", type=int, default=750)
+    parser.add_argument("--step-days", type=int, default=None)
+    args = parser.parse_args(argv)
+
+    horizons = tuple(
+        int(part.strip()) for part in args.horizons.split(",") if part.strip()
+    )
+    df = load_bdi_series(args.data)
+    results = run_benchmark(
+        df,
+        None,
+        horizons=horizons,
+        n_splits=args.n_splits,
+        step=args.step,
+        min_train_rows=args.min_train_rows,
+        step_days=args.step_days,
+    )
+
+    comparison = _comparison_table(results)
+    print(comparison.to_string(index=False))
+    print("\nModel runtimes (seconds):")
+    for model_name, result in results.items():
+        print(f"  {model_name}: {result['runtime_seconds']:.3f}")
+    return results
+
+
+if __name__ == "__main__":
+    main()
