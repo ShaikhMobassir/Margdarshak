@@ -275,35 +275,43 @@ def _empty_result(status, solver_stats):
     }
 
 
+def evaluate_option_voyage(option, bdi_index_points, assumptions):
+    """Evaluate one shipment option with the S3.1 voyage cost model."""
+    if option["voyage_type"] == "direct":
+        voyage = estimate_direct_voyage(
+            option["origin_port"],
+            option["dest_port"],
+            option["vessel_class"],
+            option["cargo_t"],
+            bdi_index_points,
+            assumptions,
+        )
+    else:
+        voyage = estimate_two_port_lightening_voyage(
+            option["origin_port"],
+            option["primary_deep_port"],
+            option["dest_port"],
+            option["vessel_class"],
+            option["cargo_t"],
+            option["lighten_cargo_t"],
+            bdi_index_points,
+            assumptions,
+        )
+    if not voyage["feasible"] or voyage["total_cost_usd"] is None:
+        raise RuntimeError(
+            "Option feasibility changed when re-evaluating voyage cost"
+        )
+    return voyage
+
+
 def _evaluate_option_costs(options, period_bdi, assumptions):
     costs = []
     for option in options:
         option_costs = []
         for bdi_index_points in period_bdi:
-            if option["voyage_type"] == "direct":
-                voyage = estimate_direct_voyage(
-                    option["origin_port"],
-                    option["dest_port"],
-                    option["vessel_class"],
-                    option["cargo_t"],
-                    bdi_index_points,
-                    assumptions,
-                )
-            else:
-                voyage = estimate_two_port_lightening_voyage(
-                    option["origin_port"],
-                    option["primary_deep_port"],
-                    option["dest_port"],
-                    option["vessel_class"],
-                    option["cargo_t"],
-                    option["lighten_cargo_t"],
-                    bdi_index_points,
-                    assumptions,
-                )
-            if not voyage["feasible"] or voyage["total_cost_usd"] is None:
-                raise RuntimeError(
-                    "Option feasibility changed when re-evaluating voyage cost"
-                )
+            voyage = evaluate_option_voyage(
+                option, bdi_index_points, assumptions
+            )
             option_costs.append(float(voyage["total_cost_usd"]))
         costs.append(option_costs)
     return costs
