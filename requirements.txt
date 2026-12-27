@@ -19,3 +19,4 @@ scikit-learn==1.10.0
 statsmodels==0.15.0
 lightgbm==4.7.0
 scikit-learn==1.10.0
+ortools==9.15.6755
