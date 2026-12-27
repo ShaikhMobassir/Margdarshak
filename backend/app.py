@@ -42,7 +42,7 @@ USING_SYNTHETIC = True  # Will be updated at startup
 
 app = FastAPI(
     title="Freight Chartering Decision Support System",
-    description="SIH26006 - Decision support dashboard for international bulk cargo shipping",
+    description="Margdarshak - Decision support dashboard for international bulk cargo shipping",
     version="1.1.0",
 )
 

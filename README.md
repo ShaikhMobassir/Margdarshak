@@ -1,4 +1,4 @@
-# Freight Chartering Decision Support System (SIH26006)
+# Freight Chartering Decision Support System (Margdarshak)
 
 A decision-support dashboard for logistics teams importing bulk cargo (e.g. coal) by ship from overseas (Australia, Mozambique, Indonesia, Russia, USA) to India's East Coast ports. Given a cargo quantity, overseas origin port, and Indian destination port, the system returns:
 
@@ -6,6 +6,7 @@ A decision-support dashboard for logistics teams importing bulk cargo (e.g. coal
 2. **Ranked vessel class recommendations** with estimated cost
 3. **Risk warnings** for market volatility
 4. **Idle-time / contracting-strategy advice**
+5. **Multi-period procurement optimization** with optional two-port lightening and a risk-aware baseline comparison (Tab 4 / `POST /api/optimize`)
 
 This is a decision-support tool — a human logistics manager reads the output and decides.
 
@@ -20,7 +21,7 @@ This is a decision-support tool — a human logistics manager reads the output a
 ### Install Dependencies
 
 ```bash
-cd sih26006
+cd margdarshak
 pip install -r backend/requirements.txt
 ```
 
@@ -58,7 +59,7 @@ Dashboard available at: http://localhost:8501
 ## Architecture
 
 ```
-sih26006/
+margdarshak/
 ├── data/
 │   ├── raw/Baltic_Dry_Index_Historical_Data.csv  # Historical BDI observations
 │   ├── raw/usd_inr_historical.csv      # Real USD/INR historical rates (RBI Archive)
@@ -66,17 +67,23 @@ sih26006/
 │   ├── reference/ports.json            # Destination ports with state mapping
 │   ├── reference/origin_ports.json     # Origin ports (overseas loading ports)
 │   ├── reference/cyclone_risk.json     # IMD/RSMC cyclone landfall climatology
+│   ├── reference/optimizer_assumptions.json # Unverified scenario assumptions with provenance
 │   ├── processed/bdi_clean.csv         # Cleaned daily BDI data
 │   ├── README.md                       # BDI dataset and cleaning documentation
 │   └── clean.py                        # Data cleaning pipeline
 ├── backend/
 │   ├── app.py                          # FastAPI orchestration layer
+│   ├── service.py                      # Shared service orchestration (forecast, recommendation, optimizer)
 │   ├── forecasting/
 │   │   ├── train_model.py              # Model training (ARIMA default; Prophet opt-in)
 │   │   ├── validate.py                 # Cross-validation & MAPE
 │   │   └── forecast.py                 # Forecast serving
 │   ├── vessel_recommender/
 │   │   └── recommend.py                # Feasibility & cost ranking
+│   ├── optimizer/
+│   │   ├── voyage_model.py             # S3.1 direct + two-port lightening voyage costs
+│   │   ├── milp_solver.py              # S3.2 deterministic CBC procurement MILP
+│   │   └── scenarios.py                # S3.3 stochastic p10/p50/p90 plan comparison
 │   └── rules/
 │       ├── risk_flags.py               # Market volatility detection (40% weight)
 │       ├── seasonal_risk.py            # IMD cyclone landfall climatology (30% weight)
@@ -87,8 +94,11 @@ sih26006/
 ├── artifacts/                          # Gitignored trained artifacts
 │   ├── model_bdi.pkl                   # Trained model artifact
 │   └── model_bdi.meta.json             # Training and holdout evaluation metadata
+├── docs/
+│   ├── STAGE2_BENCHMARK.md             # Stage 2 walk-forward benchmark
+│   └── STAGE3_OPTIMIZER.md             # Stage 3 optimizer methodology and benchmarks
 ├── frontend/
-│   └── streamlit_app.py                # Streamlit dashboard
+│   └── streamlit_app.py                # Streamlit dashboard (Tabs 1–4)
 ├── Procfile                            # Deployment start command
 └── README.md
 ```
@@ -104,6 +114,7 @@ sih26006/
 | `/api/origin-ports` | GET | Origin ports (overseas loading ports) |
 | `/api/routes` | GET | Precomputed mathematical route distances and voyage metrics |
 | `/api/recommend` | GET | Main recommendation (forecast + vessels + voyage economics + risks) |
+| `/api/optimize` | POST | Multi-period stochastic procurement optimizer + rigid Panamax baseline comparison |
 
 ### `/api/recommend` Parameters
 
@@ -113,6 +124,21 @@ sih26006/
 | `origin` | string | required | Overseas origin port name (from origin_ports.json) |
 | `destination` | string | required | Indian East Coast destination port name (from ports.json) |
 | `horizon_days` | int | 90 | Forecast horizon (7–365 days) |
+
+### `POST /api/optimize`
+
+Solves a multi-period, multi-origin procurement plan against Stage 2 ARIMA
+p10/p50/p90 BDI scenarios and compares it with a rigid direct-only Panamax
+baseline. The JSON request requires `origin_ports`, `dest_port`,
+`period_demand_t`, `initial_inventory_t`, `safety_stock_t`, and
+`max_inventory_t`; optional controls include `risk_aversion_p90`,
+`max_shipments_per_period`, `allow_lightening`, `vessel_classes`,
+`baseline_vessel_classes`, and `time_limit_seconds`. The response contains
+`forecast_periods`, `optimizer`, `baseline`, `comparison`, and
+`cost_basis: "scenario_assumptions_unverified"`. Pydantic schema/range
+validation errors return HTTP 422, domain `ValueError`s return HTTP 400, and a
+missing forecast model returns HTTP 500. Full contract and benchmark details:
+`docs/STAGE3_OPTIMIZER.md`.
 
 ---
 
@@ -150,6 +176,45 @@ Total turnaround turnaround time includes:
 ### Stage 2 Walk-Forward Benchmark
 
 `docs/STAGE2_BENCHMARK.md` compares 5 models (`naive`, `ets`, `arima`, `prophet`, `lightgbm`) across 8 shared origins at horizons h=5, 20, and 45 trading days (step=60, min_train_rows=750, n_splits=8). **ARIMA** was selected to replace **Prophet** based on interval calibration and average error: ARIMA achieved **83.1%** empirical 80% PI coverage (+3.1 pp vs 80%) and **0.951** average relative MAE vs. Naive, while Prophet achieved 70.1% coverage (-9.9 pp under-coverage). Full tables and protocol details: `docs/STAGE2_BENCHMARK.md`.
+
+---
+
+## Stage 3 Procurement Optimizer
+
+The Stage 3 optimizer schedules multi-period shipments across origins, vessel
+classes, and optional two-port lightening voyages. All USD figures use
+configurable, **unverified scenario assumptions** from
+`data/reference/optimizer_assumptions.json` (`cost_basis:
+scenario_assumptions_unverified`), paired with the Stage 2 ARIMA 80% BDI bands
+(`p10` / `p50` / `p90`). The deterministic CBC MILP shares shipment counts and
+ending inventories across the three BDI scenarios and minimizes
+`(1 - risk_aversion_p90) * E[cost] + risk_aversion_p90 * cost_p90`. The
+Streamlit **Tab 4: Procurement Optimizer** exposes the same flow through
+`backend.service.optimize_procurement_schedule(...)`.
+
+Run the reproducible benchmark from the repository root:
+
+```bash
+python -m backend.optimizer.scenarios
+```
+
+- **Paradip benchmark** (Newcastle → Paradip, 70,000 MT/period, 3 periods,
+  max inventory 200,000 MT): optimizer **OPTIMAL** with expected cost
+  **$3,467,991.02** and p90 cost **$4,013,490.17**, versus rigid Panamax
+  baseline **OPTIMAL** at **$3,817,497.53** expected and **$4,413,596.60** p90.
+  Expected savings are **$349,506.51 (9.16%)**; p90 savings are
+  **$400,106.43 (9.07%)**; demurrage delta is **-$48,000.00**; feasibility
+  unlocked: **NO**.
+- **Haldia benchmark** (Newcastle → Haldia, 40,000 MT/period, 3 periods, max
+  inventory 150,000 MT): optimizer **OPTIMAL** via one Handysize two-port
+  lightening voyage per period through the primary deep port Dhamra (39,999 t
+  cargo, 9,999.75 t lightened, 29,999.25 t remaining) with expected cost
+  **$3,086,558.53**, p90 cost **$3,580,236.35**, and expected demurrage
+  **$270,000.00**, while the rigid Panamax baseline is **INFEASIBLE** —
+  **FEASIBILITY UNLOCKED**; savings and demurrage delta are reported as `N/A`.
+
+Methodology, formulas, API contract, and exact benchmark output:
+`docs/STAGE3_OPTIMIZER.md`.
 
 ---
 
@@ -294,4 +359,4 @@ Reference data (vessel specs, ports) is static and loaded from JSON files. The f
 
 ## License
 
-Built for Smart India Hackathon 2026 (SIH26006).
+Built for Smart India Hackathon 2026 (Margdarshak).

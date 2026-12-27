@@ -1,5 +1,5 @@
 # Technology Stack & Algorithmic Architecture
-**Project**: Maritime Freight Decision Support System (`SIH26006`)  
+**Project**: Maritime Freight Decision Support System (`Margdarshak`)  
 **Purpose**: Comprehensive classification of all programming languages, frameworks, libraries, mathematical formulations, nautical algorithms, and machine learning models used across the codebase.
 
 ---
@@ -91,7 +91,7 @@ flowchart TB
 ## 3. Algorithmic Architecture & Mathematical Formulations
 
 ### A. Geodesic Navigation & Voyage Distance Algorithm
-Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Downloads/Daersk/sih26006/backend/vessel_recommender/recommend.py) and [`data/generate_routes.py`](file:///c:/Users/anam/Downloads/Daersk/sih26006/data/generate_routes.py)
+Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/vessel_recommender/recommend.py) and [`data/generate_routes.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/data/generate_routes.py)
 
 1. **Haversine Great-Circle Formulation**:
    Calculates the shortest distance between origin $(lat_1, lon_1)$ and destination $(lat_2, lon_2)$ over the Earth's curved surface ($R = 6,371.0\text{ km}$):
@@ -104,7 +104,7 @@ Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Do
    Because commercial ships cannot sail directly over land or through uncharted shoals, an empirical maritime impedance coefficient ($1.10\times$) is applied:
    $$D_{\text{adj}} = \text{round}\left(D_{\text{raw}} \times 1.10\right)$$
 
-3. **Waypoint Sea-Lane Routing Engine** ([`frontend/streamlit_app.py`](file:///c:/Users/anam/Downloads/Daersk/sih26006/frontend/streamlit_app.py)):
+3. **Waypoint Sea-Lane Routing Engine** ([`frontend/streamlit_app.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/frontend/streamlit_app.py)):
    Renders polyline corridors bending around landmasses through international straits:
    - **Australia (Newcastle)**: South through **Bass Strait** $\rightarrow$ **Cape Leeuwin** $\rightarrow$ Southern Indian Ocean $\rightarrow$ **Dondra Head (Sri Lanka)**.
    - **Indonesia (Tanjung Bara)**: **Makassar Strait** $\rightarrow$ Java Sea $\rightarrow$ **Sunda Strait** $\rightarrow$ **Six Degree Channel** $\rightarrow$ Bay of Bengal.
@@ -115,7 +115,7 @@ Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Do
 ---
 
 ### B. Voyage Logistics & Commercial Turnaround Formulation
-Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Downloads/Daersk/sih26006/backend/vessel_recommender/recommend.py)
+Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/vessel_recommender/recommend.py)
 
 1. **Laden Sea Transit Days**:
    $$T_{\text{sea}} = \frac{D_{\text{adj}}}{\text{Service Speed (13.0 knots)} \times 24\text{ hours/day}}$$
@@ -139,7 +139,7 @@ Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Do
 ---
 
 ### C. Multi-Dimensional Port & Vessel Feasibility Filter
-Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Downloads/Daersk/sih26006/backend/vessel_recommender/recommend.py#L62-L185)
+Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/vessel_recommender/recommend.py#L62-L185)
 
 The decision engine applies deterministic multi-criteria constraints across 4 physical and regulatory boundaries simultaneously:
 
@@ -155,7 +155,7 @@ $$\text{Feasible} = \begin{cases}
 ---
 
 ### D. Time-Series Freight Forecasting (Meta Prophet & SARIMAX)
-Located in: [`backend/forecasting/train_model.py`](file:///c:/Users/anam/Downloads/Daersk/sih26006/backend/forecasting/train_model.py) and [`backend/forecasting/forecast.py`](file:///c:/Users/anam/Downloads/Daersk/sih26006/backend/forecasting/forecast.py)
+Located in: [`backend/forecasting/train_model.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/forecasting/train_model.py) and [`backend/forecasting/forecast.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/forecasting/forecast.py)
 
 1. **Prophet Decomposed Model**:
    $$y(t) = g(t) + s(t) + h(t) + \epsilon_t$$
@@ -166,7 +166,7 @@ Located in: [`backend/forecasting/train_model.py`](file:///c:/Users/anam/Downloa
      - Weekly Seasonality: $P = 7\text{ days}, N = 3$ (captures weekend London Baltic Exchange fixture pauses).
    - **Uncertainty Interval $\epsilon_t$**: Generated via Monte Carlo simulation of future trend changes using `interval_width=0.85` (85% confidence interval $[\hat{y}_{\text{lower}}, \hat{y}_{\text{upper}}]$).
 
-2. **Cross-Validation & Error Evaluation** ([`backend/forecasting/validate.py`](file:///c:/Users/anam/Downloads/Daersk/sih26006/backend/forecasting/validate.py)):
+2. **Cross-Validation & Error Evaluation** ([`backend/forecasting/validate.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/forecasting/validate.py)):
    - **Rolling-Origin Cross Validation (Walk-Forward)**:
      - `initial = "365 days"` (historical training seed)
      - `period = "30 days"` (cutoff advance interval)
@@ -183,7 +183,7 @@ Located in: [`backend/forecasting/train_model.py`](file:///c:/Users/anam/Downloa
 ---
 
 ### E. Risk Analytics & Volatility Evaluation Engine
-Located in: [`backend/rules/risk_flags.py`](file:///c:/Users/anam/Downloads/Daersk/sih26006/backend/rules/risk_flags.py)
+Located in: [`backend/rules/risk_flags.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/rules/risk_flags.py)
 
 1. **Relative Volatility Index Formula**:
    Measures the relative uncertainty spread normalized by the expected freight rate:
@@ -207,7 +207,7 @@ Located in: [`backend/rules/risk_flags.py`](file:///c:/Users/anam/Downloads/Daer
 ---
 
 ### F. Market Timing & Entry Window Optimization
-Located in: [`backend/rules/market_timing.py`](file:///c:/Users/anam/Downloads/Daersk/sih26006/backend/rules/market_timing.py)
+Located in: [`backend/rules/market_timing.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/rules/market_timing.py)
 
 Determines the optimal 7-day chartering commitment window across the forecast horizon:
 
@@ -228,7 +228,7 @@ Determines the optimal 7-day chartering commitment window across the forecast ho
 ---
 
 ### G. Fleet Utilization & Idle-Time Protection Rules
-Located in: [`backend/rules/idle_time.py`](file:///c:/Users/anam/Downloads/Daersk/sih26006/backend/rules/idle_time.py)
+Located in: [`backend/rules/idle_time.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/rules/idle_time.py)
 
 1. **Capacity Under-Utilization Rule**:
    $$\text{Utilization} = \frac{Q_{\text{cargo}}}{DWT_{\text{max}}}$$
@@ -245,7 +245,7 @@ Located in: [`backend/rules/idle_time.py`](file:///c:/Users/anam/Downloads/Daers
 ## 4. Technology Directory Mapping
 
 ```
-sih26006/
+margdarshak/
 │
 ├── frontend/
 │   └── streamlit_app.py           # [Streamlit, Altair, Pydeck, SVG, Vanilla CSS]

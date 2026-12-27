@@ -1,7 +1,7 @@
 """
 Integration test script for the Freight Chartering Decision Support System.
 
-Tests international voyage scenarios as specified in SIH26006:
+Tests international voyage scenarios as specified in Margdarshak:
 1. Large cargo (150,000t), Newcastle (Australia) -> Gangavaram (both Capesize-capable)
 2. Large cargo (150,000t), Newcastle (Australia) -> Gopalpur (shallow destination)
 3. Small cargo (30,000t), Nacala (Mozambique) -> Dhamra (should recommend Handysize)
@@ -186,7 +186,7 @@ def test_separate_port_endpoints():
 def main():
     print("=" * 60)
     print("INTEGRATION TEST SUITE (International Routes)")
-    print("Freight Chartering Decision Support System (SIH26006)")
+    print("Freight Chartering Decision Support System (Margdarshak)")
     print("=" * 60)
 
     # Check backend is running

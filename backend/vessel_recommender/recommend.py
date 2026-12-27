@@ -9,7 +9,7 @@ demonstration congestion estimates, and vessel daily charter rates.
 
 Origin ports (overseas loading ports) and destination ports (Indian East
 Coast discharge ports) are loaded from separate reference files so that
-the system correctly models INTERNATIONAL voyages as specified in SIH26006.
+the system correctly models INTERNATIONAL voyages as specified in Margdarshak.
 """
 
 import os
