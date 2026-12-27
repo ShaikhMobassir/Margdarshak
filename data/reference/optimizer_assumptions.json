@@ -1,0 +1,448 @@
+{
+  "bdi_to_blended_tce_usd_per_day_factor": {
+    "value": 10.0,
+    "source": "Explicit S3.1 modeling default: BDI index points x 10 USD/day blended TC average basis",
+    "source_date": "2026-12-27",
+    "verified": false
+  },
+  "bunker_price_usd_per_t": {
+    "value": 600.0,
+    "source": "Explicit S3.1 scenario modeling default pending live bunker quote",
+    "source_date": "2026-12-27",
+    "verified": false
+  },
+  "class_tce_factors": {
+    "Handysize": {
+      "value": 0.85,
+      "source": "Explicit S3.1 scenario modeling default pending market verification",
+      "source_date": "2026-12-27",
+      "verified": false
+    },
+    "Supramax": {
+      "value": 0.95,
+      "source": "Explicit S3.1 scenario modeling default pending market verification",
+      "source_date": "2026-12-27",
+      "verified": false
+    },
+    "Panamax": {
+      "value": 1.05,
+      "source": "Explicit S3.1 scenario modeling default pending market verification",
+      "source_date": "2026-12-27",
+      "verified": false
+    },
+    "Capesize": {
+      "value": 1.25,
+      "source": "Explicit S3.1 scenario modeling default pending market verification",
+      "source_date": "2026-12-27",
+      "verified": false
+    }
+  },
+  "class_operating_defaults": {
+    "Handysize": {
+      "speed_knots": {
+        "value": 12.0,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "fuel_sea_tpd": {
+        "value": 18.0,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "fuel_port_tpd": {
+        "value": 2.0,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "demurrage_usd_per_day": {
+        "value": 12000.0,
+        "source": "Explicit S3.1 scenario operating default pending charter-party verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "load_rate_tpd": {
+        "value": 15000.0,
+        "source": "Explicit S3.1 fallback load-rate default pending port verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "discharge_rate_tpd": {
+        "value": 12000.0,
+        "source": "Explicit S3.1 fallback discharge-rate default pending port verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Supramax": {
+      "speed_knots": {
+        "value": 12.5,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "fuel_sea_tpd": {
+        "value": 24.0,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "fuel_port_tpd": {
+        "value": 2.5,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "demurrage_usd_per_day": {
+        "value": 16000.0,
+        "source": "Explicit S3.1 scenario operating default pending charter-party verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "load_rate_tpd": {
+        "value": 25000.0,
+        "source": "Explicit S3.1 fallback load-rate default pending port verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "discharge_rate_tpd": {
+        "value": 20000.0,
+        "source": "Explicit S3.1 fallback discharge-rate default pending port verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Panamax": {
+      "speed_knots": {
+        "value": 12.5,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "fuel_sea_tpd": {
+        "value": 32.0,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "fuel_port_tpd": {
+        "value": 3.0,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "demurrage_usd_per_day": {
+        "value": 22000.0,
+        "source": "Explicit S3.1 scenario operating default pending charter-party verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "load_rate_tpd": {
+        "value": 30000.0,
+        "source": "Explicit S3.1 fallback load-rate default pending port verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "discharge_rate_tpd": {
+        "value": 25000.0,
+        "source": "Explicit S3.1 fallback discharge-rate default pending port verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Capesize": {
+      "speed_knots": {
+        "value": 12.0,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "fuel_sea_tpd": {
+        "value": 45.0,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "fuel_port_tpd": {
+        "value": 4.5,
+        "source": "Explicit S3.1 scenario operating default pending vessel verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "demurrage_usd_per_day": {
+        "value": 35000.0,
+        "source": "Explicit S3.1 scenario operating default pending charter-party verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "load_rate_tpd": {
+        "value": 40000.0,
+        "source": "Explicit S3.1 fallback load-rate default pending port verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "discharge_rate_tpd": {
+        "value": 35000.0,
+        "source": "Explicit S3.1 fallback discharge-rate default pending port verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    }
+  },
+  "ports": {
+    "Newcastle (Australia)": {
+      "port_call_cost_usd": {
+        "value": 18000.0,
+        "source": "Explicit S3.1 scenario port-call cost default pending port tariff verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "expected_congestion_days": {
+        "value": 2.0,
+        "source": "Explicit S3.1 scenario congestion default aligned with existing unverified reference estimate",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Nacala (Mozambique)": {
+      "port_call_cost_usd": {
+        "value": 14000.0,
+        "source": "Explicit S3.1 scenario port-call cost default pending port tariff verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "expected_congestion_days": {
+        "value": 2.0,
+        "source": "Explicit S3.1 scenario congestion default aligned with existing unverified reference estimate",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Tanjung Bara (Indonesia)": {
+      "port_call_cost_usd": {
+        "value": 12000.0,
+        "source": "Explicit S3.1 scenario port-call cost default pending port tariff verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "expected_congestion_days": {
+        "value": 3.0,
+        "source": "Explicit S3.1 scenario congestion default aligned with existing unverified reference estimate",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Vostochny (Russia)": {
+      "port_call_cost_usd": {
+        "value": 15000.0,
+        "source": "Explicit S3.1 scenario port-call cost default pending port tariff verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "expected_congestion_days": {
+        "value": 2.5,
+        "source": "Explicit S3.1 scenario congestion default aligned with existing unverified reference estimate",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Hampton Roads (USA)": {
+      "port_call_cost_usd": {
+        "value": 20000.0,
+        "source": "Explicit S3.1 scenario port-call cost default pending port tariff verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "expected_congestion_days": {
+        "value": 2.5,
+        "source": "Explicit S3.1 scenario congestion default aligned with existing unverified reference estimate",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Paradip": {
+      "port_call_cost_usd": {
+        "value": 16000.0,
+        "source": "Explicit S3.1 scenario port-call cost default pending port tariff verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "expected_congestion_days": {
+        "value": 2.0,
+        "source": "Explicit S3.1 scenario congestion default aligned with existing unverified reference estimate",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Visakhapatnam": {
+      "port_call_cost_usd": {
+        "value": 18000.0,
+        "source": "Explicit S3.1 scenario port-call cost default pending port tariff verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "expected_congestion_days": {
+        "value": 1.5,
+        "source": "Explicit S3.1 scenario congestion default aligned with existing unverified reference estimate",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Gangavaram": {
+      "port_call_cost_usd": {
+        "value": 17000.0,
+        "source": "Explicit S3.1 scenario port-call cost default pending port tariff verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "expected_congestion_days": {
+        "value": 1.0,
+        "source": "Explicit S3.1 scenario congestion default aligned with existing unverified reference estimate",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Dhamra": {
+      "port_call_cost_usd": {
+        "value": 15000.0,
+        "source": "Explicit S3.1 scenario port-call cost default pending port tariff verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "expected_congestion_days": {
+        "value": 1.5,
+        "source": "Explicit S3.1 scenario congestion default aligned with existing unverified reference estimate",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Gopalpur": {
+      "port_call_cost_usd": {
+        "value": 12000.0,
+        "source": "Explicit S3.1 scenario port-call cost default pending port tariff verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "expected_congestion_days": {
+        "value": 3.0,
+        "source": "Explicit S3.1 scenario congestion default aligned with existing unverified reference estimate",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    "Haldia": {
+      "port_call_cost_usd": {
+        "value": 11000.0,
+        "source": "Explicit S3.1 scenario port-call cost default pending port tariff verification",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "expected_congestion_days": {
+        "value": 4.0,
+        "source": "Explicit S3.1 scenario congestion default aligned with existing unverified reference estimate",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    }
+  },
+  "two_port_lightening_pairs": [
+    {
+      "primary_deep_port": "Dhamra",
+      "final_shallow_port": "Paradip",
+      "coastal_distance_nm": {
+        "value": 37.752,
+        "source": "searoute coastal calculation from ports.json coordinates",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "lightening_handling_usd_per_t": {
+        "value": 2.5,
+        "source": "Explicit S3.1 scenario lightening-handling default pending quotation",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    {
+      "primary_deep_port": "Dhamra",
+      "final_shallow_port": "Haldia",
+      "coastal_distance_nm": {
+        "value": 68.538,
+        "source": "searoute coastal calculation from ports.json coordinates",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "lightening_handling_usd_per_t": {
+        "value": 2.5,
+        "source": "Explicit S3.1 scenario lightening-handling default pending quotation",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    {
+      "primary_deep_port": "Gangavaram",
+      "final_shallow_port": "Paradip",
+      "coastal_distance_nm": {
+        "value": 346.803,
+        "source": "searoute coastal calculation from ports.json coordinates",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "lightening_handling_usd_per_t": {
+        "value": 2.5,
+        "source": "Explicit S3.1 scenario lightening-handling default pending quotation",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    {
+      "primary_deep_port": "Gangavaram",
+      "final_shallow_port": "Haldia",
+      "coastal_distance_nm": {
+        "value": 415.342,
+        "source": "searoute coastal calculation from ports.json coordinates",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "lightening_handling_usd_per_t": {
+        "value": 2.5,
+        "source": "Explicit S3.1 scenario lightening-handling default pending quotation",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    {
+      "primary_deep_port": "Visakhapatnam",
+      "final_shallow_port": "Paradip",
+      "coastal_distance_nm": {
+        "value": 346.803,
+        "source": "searoute coastal calculation from ports.json coordinates",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "lightening_handling_usd_per_t": {
+        "value": 2.5,
+        "source": "Explicit S3.1 scenario lightening-handling default pending quotation",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    },
+    {
+      "primary_deep_port": "Visakhapatnam",
+      "final_shallow_port": "Haldia",
+      "coastal_distance_nm": {
+        "value": 415.342,
+        "source": "searoute coastal calculation from ports.json coordinates",
+        "source_date": "2026-12-27",
+        "verified": false
+      },
+      "lightening_handling_usd_per_t": {
+        "value": 2.5,
+        "source": "Explicit S3.1 scenario lightening-handling default pending quotation",
+        "source_date": "2026-12-27",
+        "verified": false
+      }
+    }
+  ]
+}
