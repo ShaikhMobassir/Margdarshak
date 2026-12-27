@@ -11,9 +11,15 @@ Coast discharge ports) are served from separate reference files.
 import os
 import sys
 import json
+import math
+from typing import Annotated
 
 from fastapi import FastAPI, Query, HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Add project root to path so modules can be imported
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -28,6 +34,7 @@ from backend.rules.fx_risk import compute_fx_risk
 from backend.rules.composite_risk import compute_composite_risk, evaluate_idle_time_risk
 from backend.rules.idle_time import check_idle_time_risk
 from backend.rules.market_timing import find_optimal_entry_window
+from backend.service import optimize_procurement_schedule
 
 # Check if using synthetic data
 DATA_RAW_PATH = os.path.join(PROJECT_ROOT, "data", "raw", "bdi_historical.csv")
@@ -47,6 +54,96 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _sanitize_nonfinite(value):
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {
+            key: _sanitize_nonfinite(item) for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_nonfinite(item) for item in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(request, exc):
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": jsonable_encoder(
+                _sanitize_nonfinite(exc.errors())
+            )
+        },
+    )
+
+
+NonNegativeFloat = Annotated[
+    float, Field(ge=0.0, allow_inf_nan=False)
+]
+PositiveFloat = Annotated[
+    float, Field(gt=0.0, allow_inf_nan=False)
+]
+RiskAversionFloat = Annotated[
+    float, Field(ge=0.0, le=1.0, allow_inf_nan=False)
+]
+
+
+class OptimizeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    origin_ports: list[str] = Field(..., min_length=1)
+    dest_port: str = Field(..., min_length=1)
+    period_demand_t: list[NonNegativeFloat] = Field(..., min_length=1)
+    initial_inventory_t: NonNegativeFloat
+    safety_stock_t: NonNegativeFloat
+    max_inventory_t: NonNegativeFloat
+    trading_days_per_period: int = Field(20, gt=0)
+    risk_aversion_p90: RiskAversionFloat = 0.25
+    inventory_holding_usd_per_t_per_period: NonNegativeFloat = 1.5
+    max_shipments_per_period: int = Field(2, ge=0)
+    allow_lightening: bool = True
+    vessel_classes: list[str] | None = None
+    baseline_vessel_classes: list[str] = Field(
+        default_factory=lambda: ["Panamax"], min_length=1
+    )
+    scenario_weights: dict[str, NonNegativeFloat] | None = None
+    time_limit_seconds: PositiveFloat = 10.0
+
+    @field_validator("origin_ports", "baseline_vessel_classes")
+    @classmethod
+    def validate_required_names(cls, values):
+        for value in values:
+            if not value.strip():
+                raise ValueError("Names must be non-empty strings")
+        return values
+
+    @field_validator("dest_port")
+    @classmethod
+    def validate_dest_port(cls, value):
+        if not value.strip():
+            raise ValueError("dest_port must be a non-empty string")
+        return value
+
+    @field_validator("vessel_classes")
+    @classmethod
+    def validate_optional_vessel_classes(cls, values):
+        if values is not None:
+            if not values or any(not value.strip() for value in values):
+                raise ValueError(
+                    "vessel_classes must contain non-empty strings"
+                )
+        return values
+
+    @model_validator(mode="after")
+    def validate_inventory_bounds(self):
+        if self.safety_stock_t > self.max_inventory_t:
+            raise ValueError(
+                "safety_stock_t must be less than or equal to max_inventory_t"
+            )
+        return self
 
 
 @app.on_event("startup")
@@ -331,3 +428,35 @@ async def recommend(
         "market_timing": market_timing,
         "metadata": metadata,
     }
+
+
+@app.post("/api/optimize")
+async def optimize_procurement(request: OptimizeRequest):
+    """Run Stage 3 stochastic procurement optimization and baseline compare."""
+    try:
+        return optimize_procurement_schedule(
+            origin_ports=request.origin_ports,
+            dest_port=request.dest_port,
+            period_demand_t=request.period_demand_t,
+            initial_inventory_t=request.initial_inventory_t,
+            safety_stock_t=request.safety_stock_t,
+            max_inventory_t=request.max_inventory_t,
+            trading_days_per_period=request.trading_days_per_period,
+            risk_aversion_p90=request.risk_aversion_p90,
+            inventory_holding_usd_per_t_per_period=(
+                request.inventory_holding_usd_per_t_per_period
+            ),
+            max_shipments_per_period=request.max_shipments_per_period,
+            allow_lightening=request.allow_lightening,
+            vessel_classes=request.vessel_classes,
+            baseline_vessel_classes=request.baseline_vessel_classes,
+            scenario_weights=request.scenario_weights,
+            time_limit_seconds=request.time_limit_seconds,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(
+            status_code=500,
+            detail="Forecasting model not found. Run train_model.py first.",
+        )
