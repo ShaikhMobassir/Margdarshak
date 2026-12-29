@@ -1,3 +1,4 @@
+import importlib.util
 import sys
 from pathlib import Path
 
@@ -21,6 +22,17 @@ from backend.forecasting.models import (
 
 PREDICTION_COLUMNS = ["ds", "yhat", "yhat_lower", "yhat_upper"]
 ADAPTERS = [ETSModelAdapter, ARIMAModelAdapter, ProphetModelAdapter]
+FITTING_ADAPTERS = [
+    ETSModelAdapter,
+    ARIMAModelAdapter,
+    pytest.param(
+        ProphetModelAdapter,
+        marks=pytest.mark.skipif(
+            importlib.util.find_spec("prophet") is None,
+            reason="Optional dependency prophet not installed",
+        ),
+    ),
+]
 
 
 def _synthetic_train(periods=260):
@@ -41,7 +53,7 @@ def _synthetic_train(periods=260):
     )
 
 
-@pytest.mark.parametrize("adapter_cls", ADAPTERS)
+@pytest.mark.parametrize("adapter_cls", FITTING_ADAPTERS)
 def test_adapter_fit_predict_contract(adapter_cls):
     train_df = _synthetic_train()
     original = train_df.copy(deep=True)
@@ -79,7 +91,7 @@ def test_adapter_predict_before_fit_raises(adapter_cls):
         adapter_cls().predict(5)
 
 
-@pytest.mark.parametrize("adapter_cls", ADAPTERS)
+@pytest.mark.parametrize("adapter_cls", FITTING_ADAPTERS)
 def test_adapter_integrates_with_evaluate_models(adapter_cls):
     df = _synthetic_train(periods=260)
 
