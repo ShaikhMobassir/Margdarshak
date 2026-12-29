@@ -15,14 +15,14 @@ This is a decision-support tool — a human logistics manager reads the output a
 ## Quick Start
 
 ### Prerequisites
-- Python 3.11+ (tested on 3.13.7)
+- Python 3.11–3.14
 - pip
 
 ### Install Dependencies
 
 ```bash
 cd margdarshak
-pip install -r backend/requirements.txt
+pip install -r requirements.txt
 ```
 
 ### Prepare Data & Train Model (first time only)
@@ -31,10 +31,11 @@ pip install -r backend/requirements.txt
 # Clean and resample the raw BDI data (see data/README.md for dataset details)
 python data/clean.py
 
-# Train the forecasting model
+# Optional: pre-train the forecasting model (the API also auto-trains
+# artifacts/model_bdi.pkl on first forecast if it is missing)
 python backend/forecasting/train_model.py
 
-# Validate the model (reports MAPE)
+# Validate the active model (reports holdout MAPE)
 python backend/forecasting/validate.py
 ```
 
@@ -137,8 +138,9 @@ baseline. The JSON request requires `origin_ports`, `dest_port`,
 `forecast_periods`, `optimizer`, `baseline`, `comparison`, and
 `cost_basis: "scenario_assumptions_unverified"`. Pydantic schema/range
 validation errors return HTTP 422, domain `ValueError`s return HTTP 400, and a
-missing forecast model returns HTTP 500. Full contract and benchmark details:
-`docs/STAGE3_OPTIMIZER.md`.
+missing processed BDI dataset returns HTTP 500 (a missing model artifact is
+auto-trained from `data/processed/bdi_clean.csv`). Full contract and benchmark
+details: `docs/STAGE3_OPTIMIZER.md`.
 
 ---
 
@@ -167,6 +169,7 @@ Total turnaround turnaround time includes:
 - **Configuration:** 80% prediction intervals; ARIMA order selected by bounded AIC grid search over `(p, 1, q)` with `p, q ∈ {0, 1, 2}`.
 - **Training & Evaluation:**
   - **Validation:** A 45-trading-day fixed-origin holdout is evaluated against naive last-value persistence and recorded in `artifacts/model_bdi.meta.json`.
+  - **Fresh-Clone Fallback:** If `artifacts/model_bdi.pkl` is missing, `get_forecast()` auto-trains and atomically saves the default ARIMA model from `data/processed/bdi_clean.csv`; `FileNotFoundError` is raised only when that processed CSV is missing.
   - **Production Refit:** After holdout evaluation, the final ARIMA model is refit on the full clean BDI series through `2026-09-01`; forecasts start strictly on the next trading day (`2026-09-02`).
   - **Prophet Opt-In:** `--engine prophet` retains the 3-year calendar training window; `--mcmc` (Prophet only) enables full Bayesian posterior sampling.
 - **Sub-Index / Units:** Forecasts remain strictly in composite BDI index points; no fabricated vessel-class multipliers are applied.

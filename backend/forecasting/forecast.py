@@ -6,6 +6,8 @@ Works with either Prophet or SARIMAX models.
 
 import os
 import pickle
+import threading
+
 import pandas as pd
 import numpy as np
 
@@ -13,6 +15,58 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.dirname(SCRIPT_DIR)
 PROJECT_ROOT = os.path.dirname(BACKEND_DIR)
 MODEL_DIR = os.path.join(PROJECT_ROOT, "artifacts")
+DATA_PATH = os.path.join(PROJECT_ROOT, "data", "processed", "bdi_clean.csv")
+_MODEL_LOCK = threading.Lock()
+
+
+def ensure_model_artifact(vessel_class="bdi"):
+    """Return the model artifact path, auto-training missing default BDI."""
+    vessel_key = vessel_class.lower()
+    model_dir = MODEL_DIR
+    model_path = os.path.join(model_dir, f"model_{vessel_key}.pkl")
+
+    if os.path.exists(model_path):
+        return model_path
+
+    if vessel_key != "bdi":
+        raise FileNotFoundError(
+            f"Model not found at {model_path}. Run train_model.py first."
+        )
+
+    data_path = DATA_PATH
+    if not os.path.exists(data_path):
+        raise FileNotFoundError(
+            f"Processed BDI data not found at {data_path}. "
+            "Run data/clean.py first."
+        )
+
+    with _MODEL_LOCK:
+        if os.path.exists(model_path):
+            return model_path
+        from backend.forecasting import train_model
+
+        train_model.train(
+            "bdi",
+            engine="arima",
+            model_dir=model_dir,
+            data_path=data_path,
+        )
+        if not os.path.exists(model_path):
+            raise RuntimeError(
+                f"Model training did not create {model_path}"
+            )
+    return model_path
+
+
+def _load_model_data(model_path):
+    with open(model_path, "rb") as f:
+        return pickle.load(f)
+
+
+def get_model_engine(vessel_class="bdi"):
+    """Return the uppercase model engine stored in the artifact."""
+    model_path = ensure_model_artifact(vessel_class.lower())
+    return str(_load_model_data(model_path)["type"]).upper()
 
 
 def get_forecast(vessel_class="bdi", horizon_days=90):
@@ -28,16 +82,8 @@ def get_forecast(vessel_class="bdi", horizon_days=90):
     Returns:
         List of dicts: [{ds, yhat, yhat_lower, yhat_upper}, ...]
     """
-    vessel_key = vessel_class.lower()
-    model_path = os.path.join(MODEL_DIR, f"model_{vessel_key}.pkl")
-
-    if not os.path.exists(model_path):
-        raise FileNotFoundError(
-            f"Model not found at {model_path}. Run train_model.py first."
-        )
-
-    with open(model_path, "rb") as f:
-        model_data = pickle.load(f)
+    model_path = ensure_model_artifact(vessel_class.lower())
+    model_data = _load_model_data(model_path)
 
     model_type = model_data["type"]
 

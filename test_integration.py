@@ -59,7 +59,7 @@ def test_scenario(name, cargo_qty, origin, destination, checks):
         print("\n  Market Entry Timing (Requirement a):")
         print(f"    Verdict:              [{mt['verdict']}]")
         print(f"    Optimal Window:       {mt['recommended_window_start']} to {mt['recommended_window_end']}")
-        print(f"    Expected Rate:        {mt['expected_avg_rate']:,.0f} BDI (~${mt['expected_avg_rate']/100:.2f}/t)")
+        print(f"    Expected Rate:        {mt['expected_avg_rate']:,.0f} BDI index points")
         print(f"    Confidence Band:      {mt['expected_confidence']:.1f}% width")
         print(f"    Horizon Advantage:    {mt['pct_below_horizon_avg']:+.1f}% vs horizon mean")
         print(f"    Reasoning:            {mt['reasoning']}")
@@ -68,8 +68,14 @@ def test_scenario(name, cargo_qty, origin, destination, checks):
         print("\n  Vessel Recommendations:")
         for v in data["vessel_recommendations"]:
             status = "FEASIBLE" if v["feasible"] else "INFEASIBLE"
-            cost = f"${v['total_cost']:,.0f}" if v["total_cost"] else "N/A"
-            rate_info = f"${v.get('rate_per_tonne', '?')}/t ({v.get('rate_index', '?')})"
+            cost = f"${v['total_cost']:,.0f}" if v["total_cost"] is not None else "N/A"
+            rate_per_tonne = v.get("rate_per_tonne")
+            rate_label = (
+                f"${rate_per_tonne:.2f}/t"
+                if rate_per_tonne is not None
+                else "N/A"
+            )
+            rate_info = f"{rate_label} ({v.get('rate_index', '?')})"
             print(f"    {v['vessel_class']:12s} [{status}] Rate: {rate_info:22s} Cost: {cost}")
             if v["reasons"]:
                 for reason in v["reasons"]:
@@ -207,29 +213,33 @@ def main():
     result0b = test_api_rejects_indian_origin()
     results.append(("Indian port rejected as origin", result0b))
 
-    # Test 0c: Verify per-class rates are differentiated
+    # Test 0c: Verify explicit USD/day rate contract (no fabricated conversions)
     result0c = test_scenario(
-        "Rate differentiation: 50,000t, Hampton Roads -> Visakhapatnam",
+        "USD/day rate contract: 50,000t, Hampton Roads -> Visakhapatnam",
         50000,
         "Hampton Roads (USA)",
         "Visakhapatnam",
         {
-            "Vessels have different rates": lambda d: (
-                len(set(
-                    v.get("rate_per_tonne", 0)
-                    for v in d["vessel_recommendations"]
-                )) > 1  # At least 2 distinct rates, not all the same
-            ),
             "Rate lookup has per-class entries": lambda d: (
-                len(d.get("metadata", {}).get("rate_lookup", {})) >= 4
+                len(d.get("metadata", {}).get("rate_lookup", {})) >= 5
             ),
-            "Capesize rate > Handysize rate": lambda d: (
-                d.get("metadata", {}).get("rate_lookup", {}).get("capesize", 0) >
-                d.get("metadata", {}).get("rate_lookup", {}).get("handysize", 0)
+            "USD/day rates remain explicit nulls without a quote": lambda d: (
+                all(
+                    rate is None
+                    for rate in d.get("metadata", {}).get("rate_lookup", {}).values()
+                )
+            ),
+            "Feasible vessel costs are unavailable without USD/day rates": lambda d: (
+                any(
+                    v["feasible"]
+                    and v.get("total_cost") is None
+                    and v.get("rate_per_tonne") is None
+                    for v in d["vessel_recommendations"]
+                )
             ),
         }
     )
-    results.append(("Rate differentiation", result0c))
+    results.append(("Explicit USD/day rate contract", result0c))
 
     # Scenario 1: Large cargo (150,000t), overseas -> deep Indian port
     # Newcastle max_draft=16.2m, max_loa=300m (verified)
@@ -289,7 +299,7 @@ def main():
     results.append(("Scenario 1b (80kt, Newcastle -> Gangavaram)", result1b))
 
     # Scenario 1c: 50,000t sanity check, Newcastle -> Gangavaram
-    # Tests Haversine distance (~3,772 nm), voyage days (~13.3), and Supramax allocation
+    # Tests cached searoute distance (~5,696.5 nm), voyage days (~18.3), and Supramax allocation
     result1c = test_scenario(
         "50,000t sanity check, Newcastle -> Gangavaram (Supramax feasible)",
         50000,
@@ -304,14 +314,14 @@ def main():
                 d["vessel_recommendations"][0]["vessel_class"] == "Supramax"
                 and d["vessel_recommendations"][0]["feasible"]
             ),
-            "Haversine route distance matches ~3,772 nm": lambda d: (
-                abs(d["metadata"].get("route_distance_nm", 0) - 3772) <= 5
+            "Cached searoute distance matches ~5,697 nm": lambda d: (
+                abs(d["metadata"].get("route_distance_nm", 0) - 5696.548) <= 1
             ),
-            "Adjusted route distance matches ~4,149 nm": lambda d: (
-                abs(d["metadata"].get("route_adjusted_distance_nm", 0) - 4149) <= 10
+            "Cached route distance is used directly": lambda d: (
+                abs(d["metadata"].get("route_adjusted_distance_nm", 0) - 5696.548) <= 1
             ),
-            "Voyage sailing days matches ~13.3 days": lambda d: (
-                abs(d["metadata"].get("route_sea_days", 0) - 13.3) <= 0.5
+            "Voyage sailing days matches ~18.3 days": lambda d: (
+                abs(d["metadata"].get("route_sea_days", 0) - 18.3) <= 0.5
             ),
             "Disclosure banner text is present": lambda d: (
                 "illustrative estimates" in d.get("metadata", {}).get("disclosure", "").lower()

@@ -1,6 +1,7 @@
 """
 Validate the trained forecasting models.
 
+For ARIMA: reuses the fixed-origin holdout evaluation from train_model.
 For Prophet: uses built-in cross_validation and performance_metrics.
 For SARIMAX: performs a manual train/test split validation.
 Reports MAPE (Mean Absolute Percentage Error) for each model.
@@ -17,8 +18,63 @@ warnings.filterwarnings("ignore")
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.dirname(SCRIPT_DIR)
 PROJECT_ROOT = os.path.dirname(BACKEND_DIR)
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
 DATA_PATH = os.path.join(PROJECT_ROOT, "data", "processed", "bdi_clean.csv")
 MODEL_DIR = os.path.join(PROJECT_ROOT, "artifacts")
+
+from backend.forecasting.models import ARIMAModelAdapter
+from backend.forecasting.train_model import (
+    HOLDOUT_TRADING_DAYS,
+    _adapter_frame,
+    evaluate_holdout,
+)
+
+
+def validate_arima(model_data, col_name="bdi"):
+    """Validate ARIMA using the fixed-origin holdout protocol."""
+    df = pd.read_csv(DATA_PATH)
+    df["date"] = pd.to_datetime(df["date"])
+    if col_name not in df.columns:
+        print(f"   [SKIP] Column '{col_name}' not found in data.")
+        return None
+
+    df = df.sort_values("date").reset_index(drop=True)
+    if len(df) <= HOLDOUT_TRADING_DAYS:
+        raise ValueError(
+            f"Need more than {HOLDOUT_TRADING_DAYS} rows for holdout validation."
+        )
+
+    train_df = df.iloc[:-HOLDOUT_TRADING_DAYS].reset_index(drop=True)
+    test_df = df.iloc[-HOLDOUT_TRADING_DAYS:].reset_index(drop=True)
+    model = ARIMAModelAdapter().fit(_adapter_frame(train_df, col_name))
+    evaluation = evaluate_holdout(model, "arima", train_df, test_df, col_name)
+    metrics = evaluation["model"]
+    baseline = evaluation["naive_last_value_baseline"]
+
+    print("   Running ARIMA fixed-origin holdout validation...")
+    print(
+        f"   Train: {len(train_df)} rows through {evaluation['train_end']} | "
+        f"Test: {len(test_df)} trading days "
+        f"({evaluation['test_start']} to {evaluation['test_end']})"
+    )
+    print(
+        f"   MAPE: {metrics['mape_pct']:.2f}% "
+        f"(naive baseline: {baseline['mape_pct']:.2f}%)"
+    )
+    print(
+        f"   MAE:  {metrics['mae_index_points']:.2f} index points | "
+        f"RMSE: {metrics['rmse_index_points']:.2f} index points"
+    )
+
+    return {
+        "method": "fixed_origin_holdout",
+        "mape_pct": metrics["mape_pct"],
+        "mae_index_points": metrics["mae_index_points"],
+        "rmse_index_points": metrics["rmse_index_points"],
+        "naive_mape_pct": baseline["mape_pct"],
+    }
 
 
 def validate_prophet(model_data, col_name="bdi"):
@@ -140,7 +196,9 @@ def validate_model(col_name):
 
     model_type = model_data["type"]
 
-    if model_type == "prophet":
+    if model_type == "arima":
+        return validate_arima(model_data, col_name)
+    elif model_type == "prophet":
         return validate_prophet(model_data, col_name)
     elif model_type == "sarimax":
         return validate_sarimax(model_data, col_name)
@@ -170,14 +228,20 @@ if __name__ == "__main__":
     print(f"\n{'='*65}")
     print("VALIDATION SUMMARY")
     print(f"{'='*65}")
-    print(f"  {'Index':>6s}  {'CV MAPE':>10s}  {'Test MAPE':>10s}")
-    print(f"  {'-'*6}  {'-'*10}  {'-'*10}")
+    print(f"  {'Index':>6s}  {'Validation MAPE':>16s}  {'Baseline MAPE':>14s}")
+    print(f"  {'-'*6}  {'-'*16}  {'-'*14}")
     for idx, res in results.items():
-        if isinstance(res, tuple):
+        if isinstance(res, dict):
+            validation = f"{res['mape_pct']:>15.2f}%"
+            baseline = f"{res['naive_mape_pct']:>13.2f}%"
+        elif isinstance(res, tuple):
             cv_mape, test_mape = res
-            test_str = f"{test_mape:>9.2f}%" if test_mape is not None else "       N/A"
-            print(f"  {idx.upper():>6s}  {cv_mape:>9.2f}%  {test_str}")
+            value = test_mape if test_mape is not None else cv_mape
+            validation = f"{value:>15.2f}%"
+            baseline = f"{'N/A':>14s}"
         else:
-            print(f"  {idx.upper():>6s}  {res:>9.2f}%  {'       N/A'}")
+            validation = f"{res:>15.2f}%"
+            baseline = f"{'N/A':>14s}"
+        print(f"  {idx.upper():>6s}  {validation}  {baseline}")
 
     print(f"\n[DONE] Validated {len(results)} model(s).")

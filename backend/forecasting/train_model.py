@@ -37,6 +37,31 @@ ARIMA_INTERVAL_WIDTH = 0.80
 PROPHET_INTERVAL_WIDTH = 0.85  # unit-whitelist: Prophet 85% prediction-interval width
 
 
+def _atomic_pickle_dump(payload, path):
+    """Write a pickle via a temporary sibling and atomic replace."""
+    tmp_path = f"{path}.tmp.{os.getpid()}"
+    try:
+        with open(tmp_path, "wb") as f:
+            pickle.dump(payload, f)
+        os.replace(tmp_path, path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+def _atomic_json_dump(payload, path):
+    """Write JSON metadata via a temporary sibling and atomic replace."""
+    tmp_path = f"{path}.tmp.{os.getpid()}"
+    try:
+        with open(tmp_path, "w") as f:
+            json.dump(payload, f, indent=2, allow_nan=False)
+            f.write("\n")
+        os.replace(tmp_path, path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
 def _import_prophet():
     try:
         from prophet import Prophet
@@ -76,8 +101,7 @@ def train_prophet(df, col_name, model_path, mcmc=False, cps=0.1):
     if mcmc:
         print(f"   [INFO] MCMC training completed in {elapsed:.2f} seconds.")
 
-    with open(model_path, "wb") as f:
-        pickle.dump({"type": "prophet", "model": model}, f)
+    _atomic_pickle_dump({"type": "prophet", "model": model}, model_path)
 
     print(f"   [OK] Prophet model saved to {model_path}")
     return model
@@ -194,15 +218,25 @@ def _adapter_frame(df, col_name):
     })
 
 
-def train(col_name="bdi", mcmc=False, tune=False, engine="arima"):
+def train(
+    col_name="bdi",
+    mcmc=False,
+    tune=False,
+    engine="arima",
+    model_dir=None,
+    data_path=None,
+):
     """Train a model on the specified column."""
     if engine not in SUPPORTED_ENGINES:
         raise ValueError(
             f"Unsupported engine '{engine}'. Choose one of: {', '.join(SUPPORTED_ENGINES)}."
         )
 
-    os.makedirs(MODEL_DIR, exist_ok=True)
-    df = pd.read_csv(DATA_PATH)
+    resolved_model_dir = MODEL_DIR if model_dir is None else model_dir
+    resolved_data_path = DATA_PATH if data_path is None else data_path
+
+    os.makedirs(resolved_model_dir, exist_ok=True)
+    df = pd.read_csv(resolved_data_path)
     df["date"] = pd.to_datetime(df["date"])
 
     if col_name not in df.columns:
@@ -236,7 +270,7 @@ def train(col_name="bdi", mcmc=False, tune=False, engine="arima"):
     train_df = evaluation_df.iloc[:-HOLDOUT_TRADING_DAYS].reset_index(drop=True)
     test_df = evaluation_df.iloc[-HOLDOUT_TRADING_DAYS:].reset_index(drop=True)
 
-    model_path = os.path.join(MODEL_DIR, f"model_{col_name}.pkl")
+    model_path = os.path.join(resolved_model_dir, f"model_{col_name}.pkl")
 
     if engine == "arima":
         evaluation_model = ARIMAModelAdapter().fit(_adapter_frame(train_df, col_name))
@@ -255,13 +289,15 @@ def train(col_name="bdi", mcmc=False, tune=False, engine="arima"):
     if engine == "arima":
         final_model = ARIMAModelAdapter().fit(_adapter_frame(df, col_name))
         selected_order = [int(value) for value in final_model._selected_order]
-        with open(model_path, "wb") as f:
-            pickle.dump({
+        _atomic_pickle_dump(
+            {
                 "type": "arima",
                 "model": final_model,
                 "last_date": df["date"].iloc[-1],
                 "selected_order": selected_order,
-            }, f)
+            },
+            model_path,
+        )
         print(f"   [OK] ARIMA model saved to {model_path}")
     else:
         final_model = train_prophet(evaluation_df, col_name, model_path, mcmc=mcmc, cps=cps)
@@ -282,10 +318,10 @@ def train(col_name="bdi", mcmc=False, tune=False, engine="arima"):
         "final_fit_end": final_fit_df["date"].max().strftime("%Y-%m-%d"),
         "evaluation": evaluation,
     }
-    meta_path = os.path.join(MODEL_DIR, f"model_{col_name}.meta.json")
-    with open(meta_path, "w") as f:
-        json.dump(metadata, f, indent=2, allow_nan=False)
-        f.write("\n")
+    meta_path = os.path.join(
+        resolved_model_dir, f"model_{col_name}.meta.json"
+    )
+    _atomic_json_dump(metadata, meta_path)
 
     print(f"   [OK] Training metadata saved to {meta_path}")
     return final_model
