@@ -1,326 +1,307 @@
 # Technology Stack & Algorithmic Architecture
-**Project**: Maritime Freight Decision Support System (`Margdarshak`)  
-**Purpose**: Comprehensive classification of all programming languages, frameworks, libraries, mathematical formulations, nautical algorithms, and machine learning models used across the codebase.
+
+**Project:** Maritime Freight Decision Support System (`Margdarshak`)  
+**Purpose:** Current classification of the languages, frameworks, data sources, mathematical models, and operational safeguards used by the codebase. This document describes the implementation as it exists now, including known limitations and unverified assumptions.
 
 ---
 
 ## 1. System Architecture Overview
 
-The system is engineered as a decoupled, asynchronous maritime intelligence platform composed of four core functional tiers:
+Margdarshak is a decoupled FastAPI + Streamlit decision-support application. The API orchestrates forecasting, vessel economics, rules, and procurement optimization through a shared service layer; the Streamlit UI is modular and calls the API/service boundary rather than duplicating domain logic.
 
 ```mermaid
 flowchart TB
-    subgraph Frontend["Frontend Client Tier (frontend/streamlit_app.py)"]
-        UI["Streamlit Cockpit UI (v1.63.0)"]
-        CSS["Industrial Maritime Design System (Custom CSS)"]
-        Altair["Altair / Vega-Lite Charting (v6.2.2)"]
-        Pydeck["Pydeck 3D Navigational Maps (v0.9.3)"]
-        SVG["Dynamic Vector Sparklines (SVG)"]
+    subgraph UI["Frontend (frontend/streamlit_app.py, styles.py, tabs/)"]
+        T1["Tab 1: Cost & Timing"]
+        T2["Tab 2: Feasibility"]
+        T3["Tab 3: Risk Analysis"]
+        T4["Tab 4: Procurement Optimizer"]
+        Style["Custom CSS (styles.py)"]
+        Charts["Altair / Pydeck / SVG"]
     end
 
-    subgraph Backend["API & Orchestration Tier (backend/app.py)"]
-        FastAPI["FastAPI REST Engine (v0.141.1)"]
-        Uvicorn["Uvicorn ASGI Server (v0.52.4)"]
-        Pydantic["Pydantic Data Validation (v2.13.5)"]
-        CORS["Starlette CORS Middleware"]
+    subgraph API["API & Orchestration (backend/app.py, service.py)"]
+        FastAPI["FastAPI + Pydantic"]
+        Service["backend.service shared orchestration"]
     end
 
-    subgraph ML["Forecasting & Analytics Tier (backend/forecasting/)"]
-        Prophet["Meta Prophet Time-Series Engine (v1.4.0)"]
-        Stan["CmdStanPy / Stan C++ Compiler"]
-        SARIMAX["Statsmodels SARIMAX (Fallback)"]
-        Diagnostics["Rolling-Origin Walk-Forward CV"]
-        Transfer["Baltic Dry Index Transfer Multipliers"]
+    subgraph Forecast["Forecasting (backend/forecasting/)"]
+        ARIMA["Statsmodels ARIMA (default, 80% PI)"]
+        Prophet["Prophet (opt-in via --engine prophet)"]
+        Fresh["get_data_freshness() stale guard"]
+        Refresh["data/refresh_bdi.py"]
     end
 
-    subgraph Logistics["Logistics & Rule Engines (backend/vessel_recommender/ & backend/rules/)"]
-        Haversine["Haversine Geodesic Nautical Math"]
-        Waypoints["Maritime Chokepoint & Sea Lane Router"]
-        Feasibility["Multi-Dimensional Port Constraint Filter"]
-        Economics["Voyage Economics & Port Turnaround Model"]
-        Volatility["Relative Volatility Index & OLS Slope"]
-        EntryTiming["Rolling Window Cost-Certainty Optimizer"]
-        IdleTime["Capacity Utilization & COA Strategy Engine"]
+    subgraph Logistics["Routing, Feasibility & Rules"]
+        Routes["Cached searoute distances (routes.json)"]
+        Feas["Draft/LOA/beam/DWT feasibility"]
+        Risk["Composite risk engine"]
+        Timing["Market timing verdicts"]
     end
 
-    subgraph Storage["Data & Reference Tier (data/)"]
-        CleanBDI["Processed Baltic Dry Index Time Series (2020-2026)"]
-        PortDB["Port Geo-Specifications (ports.json / origin_ports.json)"]
-        VesselDB["Vessel Class Specifications (vessel_specs.json)"]
-        RouteMatrix["Precomputed Nautical Distance Matrix (routes.json)"]
-        Pickle["Serialized Model Artifacts (model_bdi.pkl)"]
+    subgraph Optimizer["Stage 3 Optimizer (backend/optimizer/)"]
+        Voyage["Direct + two-port lightening costs"]
+        MILP["OR-Tools CBC deterministic MILP"]
+        Scenarios["Two-stage p10/p50/p90 risk-averse plan"]
     end
 
-    UI -->|HTTP GET /api/recommend| FastAPI
-    FastAPI --> ML
-    FastAPI --> Logistics
-    ML --> Storage
-    Logistics --> Storage
-    FastAPI -->|JSON Response| UI
-    Altair -.-> UI
-    Pydeck -.-> UI
+    subgraph Data["Data & Reference (data/)"]
+        BDI["Processed BDI series"]
+        Refs["Ports, vessels, routes, assumptions"]
+        Artifacts["Gitignored model artifacts"]
+    end
+
+    T1 --> FastAPI
+    T2 --> FastAPI
+    T3 --> FastAPI
+    T4 --> FastAPI
+    FastAPI --> Service
+    Service --> Forecast
+    Service --> Logistics
+    Service --> Optimizer
+    Forecast --> BDI
+    Refresh --> BDI
+    Refresh --> Artifacts
+    Forecast --> Artifacts
+    Logistics --> Refs
+    Optimizer --> Refs
+    Optimizer --> Forecast
+    FastAPI --> UI
 ```
 
 ---
 
-## 2. Complete Classification: What Technology is Used Where
+## 2. Technology Classification
 
-| Category | Component / Library | Version | Project Placement | Exact Role & Implementation Purpose |
-|---|---|---|---|---|
-| **Frontend UI** | **Streamlit** | `1.63.0` | `frontend/streamlit_app.py` | Web dashboard rendering, reactive parameter sidebar (`st.sidebar`), session state management (`st.session_state`), and 3-tab decision narrative (`st.tabs`). |
-| **Frontend Visuals** | **Altair** | `6.2.2` | `frontend/streamlit_app.py` | Declarative statistical data visualization (Vega-Lite engine) for composite BDI forecast curves, 85% confidence interval ribbons, entry window highlight rectangles, and volatility threshold benchmarks. |
-| **Frontend Geospatial** | **Pydeck (Deck.gl)** | `0.9.3` | `frontend/streamlit_app.py` | WebGL-powered interactive 3D map cartography using `PathLayer` for international sea lanes and `ScatterplotLayer` for port pins and navigational chokepoints. |
-| **Frontend Styling** | **Vanilla CSS3** | Custom | `frontend/streamlit_app.py` | Industrial maritime aesthetic: sharp 0px square corners, sticky tab bar, high-contrast `#0F172A`/`#0D9488` palette, custom verdict badges, callout cards, and metric boxes. |
-| **Frontend Micro-Visuals** | **Inline SVG** | Native | `frontend/streamlit_app.py` | Lightweight vector sparkline generator (`make_sparkline_svg`) rendering mini trajectory trendlines inside executive verdict banners without DOM bloat. |
-| **Backend API Framework** | **FastAPI** | `0.141.1` | `backend/app.py` | High-performance asynchronous REST API routing, OpenAPI/Swagger documentation generation, query parameter type enforcement, and modular router orchestration. |
-| **Backend Web Server** | **Uvicorn** | `0.52.4` | `backend/app.py` | Lightning-fast ASGI (Asynchronous Server Gateway Interface) web server implementation running the Python async event loop. |
-| **Backend Middleware** | **Starlette** | `1.6.0` | `backend/app.py` | Core ASGI toolkit providing HTTP request/response primitives, exception handling, and `CORSMiddleware` for client-server decoupling. |
-| **Data Validation** | **Pydantic** | `2.13.5` | `backend/app.py` | Strict data validation, type checking, runtime type coercion, and schema definition for REST parameters and endpoints. |
-| **HTTP Client** | **Requests** | `2.34.2` | `frontend/streamlit_app.py` | Synchronous HTTP communication connecting the Streamlit frontend to the FastAPI backend service endpoints (`/api/recommend`, `/api/ports`, etc.). |
-| **Time-Series ML** | **Meta Prophet** | `1.4.0` | `backend/forecasting/` | Primary forecasting algorithm: Generalized Additive Model (GAM) decomposing market trend, annual/weekly seasonality, and 85% uncertainty intervals on BDI series. |
-| **Stan Compiler** | **CmdStanPy / StanIO** | `1.3.0` / `0.5.1` | `backend/forecasting/` | C++ Stan probabilistic programming interface compiling Prophet's Bayesian statistical model and executing MCMC / L-BFGS sampling. |
-| **Statistical Fallback** | **Statsmodels (SARIMAX)** | Built-in | `backend/forecasting/train_model.py` | Seasonal Autoregressive Integrated Moving Average with Exogenous Regressors $(1,1,1)\times(1,1,0)_7$ acting as an automated fallback if Prophet is unavailable. |
-| **Numerical Computing** | **NumPy** | `2.5.2` | Throughout backend & rules | High-speed vectorized array operations, trigonometry for geodesic navigation, OLS matrix math, and variance calculations. |
-| **Data Manipulation** | **Pandas** | `3.0.5` | Throughout repository | Tabular data processing, datetime parsing (`%d-%m-%Y`), time-series daily resampling, forward-fill gap handling, and DataFrame transforms. |
-| **Model Serialization** | **Pickle** | Standard Lib | `backend/forecasting/` | Binary persistence and retrieval of trained forecasting models and training metadata (`model_bdi.pkl`). |
-| **Geodesic Math** | **Python `math`** | Standard Lib | `backend/vessel_recommender/`, `data/` | Great-circle trigonometry functions (`sin`, `cos`, `atan2`, `sqrt`, `radians`) computing Haversine nautical mile distances. |
-| **Data Schemas** | **JSON** | Standard Lib | `data/reference/` | Lightweight structured data interchange format storing port dimensions, vessel engineering specifications, and route distance matrices. |
+Version ranges are declared in `requirements.txt` rather than duplicated here. The base install is intentionally lean and does not compile CmdStan.
 
----
-
-## 3. Algorithmic Architecture & Mathematical Formulations
-
-### A. Geodesic Navigation & Voyage Distance Algorithm
-Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/vessel_recommender/recommend.py) and [`data/generate_routes.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/data/generate_routes.py)
-
-1. **Haversine Great-Circle Formulation**:
-   Calculates the shortest distance between origin $(lat_1, lon_1)$ and destination $(lat_2, lon_2)$ over the Earth's curved surface ($R = 6,371.0\text{ km}$):
-   $$\Delta lat = lat_2 - lat_1, \quad \Delta lon = lon_2 - lon_1$$
-   $$a = \sin^2\left(\frac{\Delta lat}{2}\right) + \cos(lat_1)\cos(lat_2)\sin^2\left(\frac{\Delta lon}{2}\right)$$
-   $$c = 2 \cdot \text{atan2}\left(\sqrt{a}, \sqrt{1-a}\right)$$
-   $$D_{\text{raw}} = \frac{R \cdot c}{1.852} \quad (\text{Nautical Miles})$$
-
-2. **Real-Route Nautical Impedance Factor**:
-   Because commercial ships cannot sail directly over land or through uncharted shoals, an empirical maritime impedance coefficient ($1.10\times$) is applied:
-   $$D_{\text{adj}} = \text{round}\left(D_{\text{raw}} \times 1.10\right)$$
-
-3. **Waypoint Sea-Lane Routing Engine** ([`frontend/streamlit_app.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/frontend/streamlit_app.py)):
-   Renders polyline corridors bending around landmasses through international straits:
-   - **Australia (Newcastle)**: South through **Bass Strait** $\rightarrow$ **Cape Leeuwin** $\rightarrow$ Southern Indian Ocean $\rightarrow$ **Dondra Head (Sri Lanka)**.
-   - **Indonesia (Tanjung Bara)**: **Makassar Strait** $\rightarrow$ Java Sea $\rightarrow$ **Sunda Strait** $\rightarrow$ **Six Degree Channel** $\rightarrow$ Bay of Bengal.
-   - **Russia (Vostochny)**: Sea of Japan $\rightarrow$ **Tsushima Strait** $\rightarrow$ East China Sea $\rightarrow$ **Singapore Strait** $\rightarrow$ **Malacca Strait** $\rightarrow$ Bay of Bengal.
-   - **USA (Hampton Roads)**: North Atlantic $\rightarrow$ **Strait of Gibraltar** $\rightarrow$ Mediterranean $\rightarrow$ **Suez Canal** $\rightarrow$ **Red Sea** $\rightarrow$ **Bab-el-Mandeb** $\rightarrow$ Bay of Bengal.
-   - **Mozambique (Nacala)**: **Mozambique Channel** $\rightarrow$ Equatorial Indian Ocean $\rightarrow$ Dondra Head $\rightarrow$ Bay of Bengal.
-
----
-
-### B. Voyage Logistics & Commercial Turnaround Formulation
-Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/vessel_recommender/recommend.py)
-
-1. **Laden Sea Transit Days**:
-   $$T_{\text{sea}} = \frac{D_{\text{adj}}}{\text{Service Speed (13.0 knots)} \times 24\text{ hours/day}}$$
-
-2. **Port Berth Handling Days**:
-   Models loading time at origin and discharge time at destination based on terminal handling rates ($R_{\text{load}}$ and $R_{\text{discharge}}$ in metric tonnes per day):
-   $$T_{\text{berth}} = \frac{Q_{\text{cargo}}}{R_{\text{load}}} + \frac{Q_{\text{cargo}}}{R_{\text{discharge}}}$$
-
-3. **Total Turnaround Duration**:
-   Incorporates demonstration port congestion queue estimates ($T_{\text{queue}}$) based on port infrastructure:
-   $$T_{\text{turnaround}} = T_{\text{sea}} + T_{\text{berth}} + T_{\text{queue}}$$
-
-4. **Voyage Economics & Vessel Costing**:
-   - **Freight Rate per Tonne**: Multiplier transfer function applied to forward BDI:
-     $$\text{Rate}_{\text{class}} (\$/t) = \text{BDI}_{\text{forecast}} \times \text{Multiplier}_{\text{class}} \times 0.01$$
-   - **Total Voyage Cost**:
-     $$\text{Total Cost} = Q_{\text{cargo}} \times \text{Rate}_{\text{class}} (\$/t)$$
-   - **Time Charter Equivalent (TCE) Daily Rate**:
-     $$\text{Charter Rate (\$/day)} = \frac{\text{Total Cost}}{T_{\text{turnaround}}}$$
-
----
-
-### C. Multi-Dimensional Port & Vessel Feasibility Filter
-Located in: [`backend/vessel_recommender/recommend.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/vessel_recommender/recommend.py#L62-L185)
-
-The decision engine applies deterministic multi-criteria constraints across 4 physical and regulatory boundaries simultaneously:
-
-$$\text{Feasible} = \begin{cases} 
-\text{True}, & \text{if } \text{Draft}_{\text{vessel}} \le \min(Draft_{\text{orig}}, Draft_{\text{dest}}) \\
-             & \land \quad \text{LOA}_{\text{vessel}} \le \min(LOA_{\text{orig}}, LOA_{\text{dest}}) \\
-             & \land \quad \text{Beam}_{\text{vessel}} \le \min(Beam_{\text{orig}}, Beam_{\text{dest}}) \\
-             & \land \quad DWT_{\text{min}} \le Q_{\text{cargo}} \le DWT_{\text{max}} \\
-             & \land \quad Q_{\text{cargo}} \le \min(Ceiling_{\text{orig}}, Ceiling_{\text{dest}}) \\
-\text{False}, & \text{otherwise (annotating exact violation strings)}
-\end{cases}$$
-
----
-
-### D. Time-Series Freight Forecasting (Meta Prophet & SARIMAX)
-Located in: [`backend/forecasting/train_model.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/forecasting/train_model.py) and [`backend/forecasting/forecast.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/forecasting/forecast.py)
-
-1. **Prophet Decomposed Model**:
-   $$y(t) = g(t) + s(t) + h(t) + \epsilon_t$$
-   - **Trend $g(t)$**: Piecewise linear growth with automatic changepoint selection. Uses a regularized Laplace prior $\tau = 0.10$ (`changepoint_prior_scale=0.1`) to prevent over-reacting to short-term dry bulk rate spikes.
-   - **Seasonality $s(t)$**: Modeled via standard Fourier series expansions:
-     $$s(t) = \sum_{n=1}^{N} \left( a_n \cos\left(\frac{2\pi n t}{P}\right) + b_n \sin\left(\frac{2\pi n t}{P}\right) \right)$$
-     - Annual Seasonality: $P = 365.25\text{ days}, N = 10$ (captures monsoon patterns, grain harvest exports, and Chinese New Year industrial shutdowns).
-     - Weekly Seasonality: $P = 7\text{ days}, N = 3$ (captures weekend London Baltic Exchange fixture pauses).
-   - **Uncertainty Interval $\epsilon_t$**: Generated via Monte Carlo simulation of future trend changes using `interval_width=0.85` (85% confidence interval $[\hat{y}_{\text{lower}}, \hat{y}_{\text{upper}}]$).
-
-2. **Cross-Validation & Error Evaluation** ([`backend/forecasting/validate.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/forecasting/validate.py)):
-   - **Rolling-Origin Cross Validation (Walk-Forward)**:
-     - `initial = "365 days"` (historical training seed)
-     - `period = "30 days"` (cutoff advance interval)
-     - `horizon = "14 days"` (forward evaluation span)
-   - **Mean Absolute Percentage Error (MAPE)**:
-     $$\text{MAPE} = \frac{100\%}{n} \sum_{t=1}^{n} \left| \frac{y_t - \hat{y}_t}{y_t} \right|$$
-   - **Root Mean Squared Error (RMSE)**:
-     $$\text{RMSE} = \sqrt{\frac{1}{n} \sum_{t=1}^{n} (y_t - \hat{y}_t)^2}$$
-
-3. **Vessel Class Multiplier Transfer Function**:
-   Since the Baltic Dry Index (BDI) is a composite index of 4 sub-indices, empirically documented fleet multipliers transfer the forward forecast curve into individual vessel rates:
-   $$\text{Capesize (BCI)}: 1.25\times \quad | \quad \text{Panamax (BPI)}: 1.05\times \quad | \quad \text{Supramax (BSI)}: 0.95\times \quad | \quad \text{Handysize (BHSI)}: 0.85\times$$
-
----
-
-### E. Risk Analytics & Volatility Evaluation Engine
-Located in: [`backend/rules/risk_flags.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/rules/risk_flags.py)
-
-1. **Relative Volatility Index Formula**:
-   Measures the relative uncertainty spread normalized by the expected freight rate:
-   $$\text{Volatility Spread } (\%) = \frac{\hat{y}_{\text{upper}} - \hat{y}_{\text{lower}}}{\hat{y}} \times 100$$
-   *(Safety normalization: If $\hat{y} < 100\text{ BDI}$, normalized against baseline to prevent division by near-zero).*
-
-2. **Discrete Risk Tier Benchmarks**:
-   - **Low Risk**: $< 15.0\%$ spread (stable market; spot contracting recommended)
-   - **Moderate Risk**: $15.0\% \le \text{Spread} < 20.0\%$ (elevated variance; index-linking advised)
-   - **High Risk**: $20.0\% \le \text{Spread} < 25.0\%$ (wide volatility cone; advance hedging advised)
-   - **Severe Risk**: $\ge 25.0\%$ spread (extreme uncertainty; strict forward fixing or COA recommended)
-
-3. **Ordinary Least Squares (OLS) Trend Classification**:
-   Fits a linear regression through daily volatility values $y$ over time step $x = 0, 1, \dots, n-1$:
-   $$\text{Slope } \beta = \frac{\sum (x_i - \bar{x})(y_i - \bar{y})}{\sum (x_i - \bar{x})^2}$$
-   $$\text{Total Change} = \beta \cdot n$$
-   - $\text{Total Change} > +2.0\% \implies$ **INCREASING** (Risk expanding over horizon)
-   - $\text{Total Change} < -2.0\% \implies$ **DECREASING** (Risk contracting over horizon)
-   - Otherwise $\implies$ **STABLE**
-
----
-
-### F. Market Timing & Entry Window Optimization
-Located in: [`backend/rules/market_timing.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/rules/market_timing.py)
-
-Determines the optimal 7-day chartering commitment window across the forecast horizon:
-
-1. **Sliding Window Aggregation**:
-   Slides a window of size $W = 7\text{ days}$ across the forecast:
-   $$\bar{y}_w = \frac{1}{W} \sum_{i \in w} \hat{y}_i, \quad \text{Vol}_w = \frac{1}{W} \sum_{i \in w} \left( \frac{\hat{y}_{\text{upper}, i} - \hat{y}_{\text{lower}, i}}{\hat{y}_i} \times 100 \right)$$
-
-2. **Cost-Certainty Pareto Selection**:
-   - Finds minimum average rate: $y_{\text{min}} = \min_w(\bar{y}_w)$
-   - Gathers all candidate windows within $5\%$ of minimum rate: $C = \{w \mid \bar{y}_w \le 1.05 \cdot y_{\text{min}}\}$
-   - From candidates $C$, selects the window with the **lowest volatility** $\min_{w \in C}(\text{Vol}_w)$, balancing price savings against forecast certainty.
-
-3. **Actionable Charter Verdict Heuristic**:
-   - If current window (Day 1 to 7) is within $5\%$ of optimal future window, recommends **`CHARTER NOW`** (prioritizes immediate operational certainty over trivial future theoretical gains).
-   - If a future window provides $> 5\%$ cost savings with acceptable uncertainty, recommends **`WAIT FOR WINDOW`**.
-   - If market trend is volatile or ambiguous, recommends **`MONITOR`**.
-
----
-
-### G. Fleet Utilization & Idle-Time Protection Rules
-Located in: [`backend/rules/idle_time.py`](file:///c:/Users/anam/Downloads/Daersk/margdarshak/backend/rules/idle_time.py)
-
-1. **Capacity Under-Utilization Rule**:
-   $$\text{Utilization} = \frac{Q_{\text{cargo}}}{DWT_{\text{max}}}$$
-   If $\text{Utilization} < 80\%$, triggers a `Capacity Under-Utilization` advisory warning charterers of deadfreight penalties and recommending smaller vessel classes or parcel consolidation.
-
-2. **Market Momentum & Contracting Strategy Rule**:
-   Splits the forecast horizon into two equal halves $H_1$ and $H_2$:
-   $$\Delta_{\text{momentum}} = \frac{\bar{y}_{H1} - \bar{y}_{H2}}{\bar{y}_{H1}} \times 100$$
-   - If $\Delta_{\text{momentum}} > +5\% \implies$ **Declining Market**: Recommends multi-voyage Contract of Affreightment (COA) or short-term spot fixtures to take advantage of falling rates.
-   - If $\Delta_{\text{momentum}} < -5\% \implies$ **Rising Market**: Recommends locking in long-term period charter commitments immediately before rate escalations.
-
----
-
-## 4. Technology Directory Mapping
-
-```
-margdarshak/
-│
-├── frontend/
-│   └── streamlit_app.py           # [Streamlit, Altair, Pydeck, SVG, Vanilla CSS]
-│                                  # Full decision cockpit UI, high-contrast tab bar,
-│                                  # interactive maps, statistical forecast charts.
-│
-├── backend/
-│   ├── app.py                     # [FastAPI, Uvicorn, Starlette, Pydantic]
-│   │                              # Async REST API orchestrator, CORS middleware.
-│   │
-│   ├── forecasting/
-│   │   ├── train_model.py         # [Prophet, CmdStanPy, Statsmodels SARIMAX, Pandas]
-│   │   │                          # Model training on BDI time series (2020-2026).
-│   │   ├── forecast.py            # [Prophet, Pickle, NumPy, Pandas]
-│   │   │                          # Generates forward curve & class multiplier scaling.
-│   │   ├── validate.py            # [Prophet Diagnostics, NumPy]
-│   │   │                          # Walk-forward cross validation, MAPE/RMSE/MAE metrics.
-│   │   └── model_bdi.pkl          # [Pickle Serialization]
-│   │                              # Pre-compiled, serialized trained Prophet model.
-│   │
-│   ├── vessel_recommender/
-│   │   └── recommend.py           # [Python Math, Haversine, Geodesic Trigonometry]
-│   │                              # Multi-constraint filter, turnaround & voyage costing.
-│   │
-│   └── rules/
-│       ├── risk_flags.py          # [NumPy, OLS Linear Regression, Statistics]
-│       │                          # Volatility band-width evaluation & trend slopes.
-│       ├── market_timing.py       # [Sliding Window Optimizer, Python Typing]
-│       │                          # Rolling cost-certainty window selection.
-│       └── idle_time.py           # [Heuristic Rule Engines]
-│                                  # Capacity utilization checks & COA advisories.
-│
-├── data/
-│   ├── clean.py                   # [Pandas, Datetime, String Normalization]
-│   │                              # Cleans raw BDI CSV, forward-fills gaps, sorts.
-│   ├── generate_routes.py         # [Haversine Math, JSON Engine]
-│   │                              # Programmatically computes origin-destination distances.
-│   ├── generate_synthetic.py      # [NumPy, Sinusoidal Generators]
-│   │                              # Synthetic generator used for fallback test fixtures.
-│   │
-│   ├── raw/
-│   │   └── Baltic_Dry_Index_Historical_Data.csv # Authentic BDI daily market prices.
-│   ├── processed/
-│   │   └── bdi_clean.csv          # Cleaned, continuous daily time series for ML training.
-│   │
-│   └── reference/
-│       ├── origin_ports.json      # Overseas loading ports specs (draft, LOA, beam, lat/lon).
-│       ├── ports.json             # Indian East Coast discharge ports specs & DWT ceilings.
-│       ├── vessel_specs.json      # Engineering dimensions & DWT classes (Handy to Cape).
-│       └── routes.json            # Precomputed distance and voyage duration matrix.
-│
-├── test_integration.py            # [Python UnitTest / Pytest Paradigms]
-│                                  # 7 operational integration test scenarios.
-├── test_api.py                    # [Python Urllib, JSON]
-│                                  # Live backend REST API health and recommendation tests.
-└── requirements.txt               # [Pip Dependency Manifest]
-                                   # Exact pinned versions of all 56 installed libraries.
-```
-
----
-
-## 5. Summary Matrix by Engineering Domain
-
-| Domain | Primary Technology | Secondary / Support | Key Output / Deliverable |
+| Category | Technology | Placement | Role |
 |---|---|---|---|
-| **Presentation Tier** | `Streamlit 1.63` | `Vanilla CSS3`, `SVG` | Real-time decision cockpit dashboard. |
-| **Interactive Cartography** | `Pydeck 0.9` (Deck.gl) | GeoJSON Waypoints | Navigational transit track bypassing landmasses. |
-| **Statistical Visuals** | `Altair 6.2` (Vega-Lite) | Pandas DataFrames | Forecast curves, 85% confidence bands, threshold lines. |
-| **Application Server** | `FastAPI 0.141` | `Uvicorn 0.52`, `Starlette` | Asynchronous RESTful microservice API. |
-| **Data Schema & Types** | `Pydantic 2.13` | Python Type Hints | Request payload validation and API docstrings. |
-| **Machine Learning** | `Meta Prophet 1.4` | `CmdStanPy 1.3`, `StanIO` | Decomposed forward freight rate projections. |
-| **Time Series Fallback** | `SARIMAX` | `Statsmodels`, `NumPy` | Classical econometric ARMA forecasting fallback. |
-| **Geodesic Navigation** | `Haversine Formula` | Spherical Trigonometry | Authentic nautical distances ($nm$) and sea transit days. |
-| **Operations Research** | Deterministic Filtering | Combinatorial Rules | Multi-constraint physical port feasibility matching. |
-| **Market Risk Engine** | Relative Volatility Ratio | Ordinary Least Squares | Volatility spread (%) and directional trend trajectories. |
-| **Strategic Decision** | Rolling Window Optimizer | Financial Multipliers | Optimal market entry windows (`CHARTER NOW` / `WAIT`). |
-| **Data Ingestion & ETL** | `Pandas 3.0` | `NumPy 2.5` | BDI historical parsing, forward-fill interpolation. |
-| **Model Persistence** | Python `pickle` | File System | Zero-latency model reload for instant API serving. |
+| **Frontend** | Streamlit | `frontend/streamlit_app.py`, `frontend/tabs/` | Dashboard shell, sidebar controls, session state, four decision tabs. |
+| **Frontend styling** | Custom CSS | `frontend/styles.py` | Maritime visual system, layout, badges, callout cards, metric boxes. |
+| **Charts** | Altair / Vega-Lite | `frontend/tabs/`, `frontend/streamlit_app.py` | Forecast curves and uncertainty bands, cost/timing and risk visuals. |
+| **Maps** | Pydeck (Deck.gl) | `frontend/streamlit_app.py`, tabs | Sea-lane paths and port/chokepoint map layers. |
+| **Micro-visuals** | Inline SVG | `frontend/` | Lightweight sparkline/trend rendering. |
+| **API** | FastAPI | `backend/app.py` | REST endpoints, OpenAPI, validation, CORS. |
+| **Server** | Uvicorn | Runtime command | ASGI serving of the FastAPI app. |
+| **Validation** | Pydantic | `backend/app.py` | Request/response schemas and range validation. |
+| **Shared orchestration** | Python service layer | `backend/service.py` | Single path for forecast, recommendation, and optimizer workflows shared by API and UI. |
+| **Default forecasting** | Statsmodels ARIMA | `backend/forecasting/` | Production default forecaster with 80% prediction intervals. |
+| **Benchmark models** | Naive, ETS, ARIMA, Prophet, LightGBM | `backend/forecasting/benchmark.py` | Walk-forward comparison; LightGBM/scikit-learn support benchmarking. |
+| **Optional forecasting** | Prophet / CmdStanPy | `requirements-optional.txt` | Opt-in `--engine prophet` only; not installed for the default stack or CI. |
+| **Numerical/data** | NumPy, Pandas, SciPy | Backend, rules, data pipeline | Time-series preparation, numerical calculations, aggregation. |
+| **Optimization** | OR-Tools (CBC) | `backend/optimizer/milp_solver.py` | Deterministic mixed-integer linear procurement optimization. |
+| **Routing (dev only)** | `searoute` | `requirements-dev.txt`, `data/generate_routes.py` | Generates maritime sea-lane distances cached in `routes.json`; not a runtime dependency. |
+| **Persistence** | Pickle + JSON | `artifacts/`, `data/reference/` | Model artifact/metadata and static reference data; no database. |
+| **CI** | GitHub Actions | `.github/workflows/ci.yml` | Python 3.11/3.12 tests, forecast validation, static hygiene checks. |
+
+---
+
+## 3. Forecasting
+
+### 3.1 ARIMA production engine
+
+- The default forecaster is ARIMA via `statsmodels` (`engine="arima"`). No Prophet or CmdStan import is required for the base install.
+- The model produces **80% prediction intervals** (`yhat_lower`, `yhat`, `yhat_upper`) in BDI index points.
+- ARIMA order is selected by a bounded AIC grid search over `(p, 1, q)` with `p, q ∈ {0, 1, 2}`.
+- A 45-trading-day fixed-origin holdout is evaluated against naive last-value persistence and recorded in `artifacts/model_bdi.meta.json`.
+- After evaluation, the final model is refit on the full clean BDI series. Forecast dates are strictly after the last observation and contain trading days only.
+- **Fresh-clone fallback:** if `artifacts/model_bdi.pkl` is missing, `get_forecast()` auto-trains and saves the default ARIMA model from `data/processed/bdi_clean.csv`. A missing processed CSV raises `FileNotFoundError`; the missing artifact is not supplied in git.
+
+Prophet remains available only via explicit `--engine prophet` (and `--mcmc` for posterior sampling). Users must install `requirements-optional.txt` for that path; CI and fresh default installs do not compile CmdStan.
+
+### 3.2 Stage 2 walk-forward benchmark
+
+`docs/STAGE2_BENCHMARK.md` compares five models (`naive`, `ets`, `arima`, `prophet`, `lightgbm`) on 8 shared origins over `h = 5, 10, 20, 45, 60, 90` trading days with `step=60`, `min_train_rows=750`, `n_splits=8`, identical cutoffs, and zero-leakage train/test isolation.
+
+Exact ARIMA vs. Naive persistence results:
+
+| Horizon (trading days) | ARIMA MAE | Naive MAE | ARIMA MAPE % | ARIMA Rel MAE vs Naive | ARIMA 80% PI coverage | Naive 80% PI coverage |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 | 101.299 | 88.575 | 5.76 | 1.144 | 85.0% | 80.0% |
+| 10 | 135.899 | 123.025 | 7.65 | 1.105 | 90.0% | 77.5% |
+| 20 | 176.986 | 169.775 | 9.99 | 1.042 | 95.0% | 78.8% |
+| 45 | 255.195 | 256.119 | 14.58 | 0.996 | 96.7% | 78.1% |
+| 60 | 286.711 | 288.048 | 17.43 | 0.995 | 97.5% | 81.7% |
+| 90 | 340.573 | 344.818 | 19.73 | 0.988 | 98.3% | 82.4% |
+
+**Honest limitations:**
+
+- ARIMA **loses to Naive** at short horizons 5, 10, and 20 days (relative MAE 1.144, 1.105, 1.042).
+- ARIMA **narrowly beats Naive** only at 45, 60, and 90 days (relative MAE 0.996, 0.995, 0.988).
+- Mean 80% PI coverage is **93.8%** for ARIMA (+13.7 pp over-coverage) versus **79.7%** for Naive (-0.3 pp, near calibration).
+- Because the benchmark's stated selection rule prioritised calibration within ±5 pp and lowest error, its formal recommendation was Naive persistence. ARIMA remains the production default, and this discrepancy is disclosed rather than claiming benchmark endorsement.
+
+### 3.3 Data freshness and refresh
+
+`data/refresh_bdi.py` updates the processed BDI series through either:
+
+```bash
+python data/refresh_bdi.py --from-csv /path/to/bdi.csv
+python data/refresh_bdi.py --fetch
+```
+
+The refresh path normalizes dates, merges and deduplicates observations, writes the processed series, and retrains the default model. `get_data_freshness()` computes the observation age; data older than **7 days** is marked stale. The UI/forecast path surfaces a staleness warning, and stale or expired forecast windows produce a `STALE_DATA` timing outcome.
+
+---
+
+## 4. Routing, Vessel Feasibility & Units
+
+### 4.1 Cached maritime sea-lane distances
+
+- Route distances are precomputed with the `searoute` library and cached in `data/reference/routes.json`.
+- Runtime recommendation logic reads cached sea-lane distances; it does **not** use raw Haversine great-circle distances or an ad hoc impedance multiplier.
+- `data/generate_routes.py` is the development-time regeneration path. `searoute` is allowed only in `requirements-dev.txt`.
+- Sea transit days use:
+
+```text
+sea_days = cached_route_distance_nm / (service_speed_knots * 24)
+```
+
+Turnaround time combines sea days, loading/discharge berth days from cargo quantity and handling rates, and estimated congestion days. Voyage economics uses daily charter hire/TCE and voyage cycle days rather than a flat freight-rate guess. Tab 1 supports an optional custom daily TCE quote override (`User TCE + Scenario Ops`) alongside modeled economics.
+
+### 4.2 Physical port constraints
+
+Vessel feasibility is filtered deterministically against:
+
+- vessel draft ≤ origin and destination draft limits;
+- vessel LOA ≤ origin and destination LOA limits;
+- vessel beam ≤ origin and destination beam limits;
+- cargo quantity within class DWT bounds;
+- cargo quantity and vessel class constrained by verified port **max vessel DWT ceilings**.
+
+Port data records whether DWT/draft/LOA are verified. Destination-port max DWT ceilings are verified for all six East Coast ports; Paradip, Visakhapatnam, Gangavaram, and Dhamra have verified berth drafts, while Gopalpur and Haldia draft figures are provisional. Beam limits, cargo-handling rates, and congestion durations are illustrative estimates and are disclosed as such. Unverified origin-port fields remain marked unverified in reference JSON.
+
+### 4.3 R7 unit integrity
+
+Units are explicit in field names and interfaces (`_nm`, `_m`, `_t`, `_kn`, `_usd`, `_usd_per_day`, `_usd_per_t`, `_pct`). Code does not infer a unit from numeric magnitude or threshold heuristics; reference JSON numeric constants carry `source`, `source_date`, and `verified` provenance, with unknown/unverified values kept null or `verified: false`. Forecast outputs remain in composite BDI index points.
+
+---
+
+## 5. Risk Analytics & Market Timing
+
+### 5.1 Composite risk
+
+```text
+Composite = 0.40 * Market + 0.30 * Seasonal + 0.20 * FX + 0.10 * Idle
+```
+
+- **Market volatility (40%):** forward forecast interval width relative to expected rate, with tiered spread thresholds and trend slope.
+- **Seasonal/cyclone (30%):** IMD/RSMC Bay of Bengal landfall climatology mapped to East Coast states; historical climatology, not live weather radar.
+- **FX USD/INR (20%):** live Frankfurter API rates and trailing 30-day volatility of daily percentage changes. On network failure it reports `data_unavailable` and proportionally reallocates the weight; no synthetic FX data is fabricated.
+- **Fleet utilization/idle time (10%):** cargo utilization versus vessel DWT and market momentum, with spot/COA guidance.
+- **Composite tiers:** Low `<40`, Moderate `40–<65`, High `65–<85`, Severe `≥85`; component tiers map Low/Moderate/High/Severe to 25/50/75/100 with half-step sub-tiers.
+
+### 5.2 Market timing and honest verdicts
+
+The timing engine evaluates rolling entry windows across the forecast horizon but gates output on data validity and statistical edge:
+
+- **`STALE_DATA`:** data older than 7 days or a forecast window already in the past; directs the user to refresh instead of presenting historical advice.
+- **`NO_TIMING_EDGE`:** forecast curve lacks a statistically meaningful rate advantage; no forced charter-now recommendation.
+- **`CHARTER NOW`:** near-term entry is preferable, e.g., rising forecast rates.
+- **`WAIT FOR WINDOW`:** a later window offers a meaningful expected cost advantage, e.g., falling rates.
+
+The stale-data guard is implemented through `get_data_freshness()`; timing verdicts and reasoning are exposed in the API/UI rather than reduced to a single opaque score.
+
+---
+
+## 6. Stage 3 Procurement Optimizer
+
+### 6.1 Unverified scenario cost model
+
+All Stage 3 USD assumptions live in `data/reference/optimizer_assumptions.json`, with `source`, `source_date`, and `verified: false` for the current scenario set. Responses carry:
+
+```json
+{"cost_basis": "scenario_assumptions_unverified"}
+```
+
+The voyage model (`backend/optimizer/voyage_model.py`) covers:
+
+- **Direct voyages:** class TCE = BDI × blended TCE factor × class factor; sea days from cached route distance; loading/discharge days from handling rates; congestion days; charter hire on sea + port days; demurrage on congestion days only; bunker on sea and port+congestion days; origin/destination port call costs. Congestion is not double-counted.
+- **Two-port lightening:** origin → primary deep-water port with full cargo, then primary port → shallow destination with remaining cargo after lightening. It adds the second sea leg, intermediate handling, all three port calls/congestion, and a lightening handling charge. Seeded lightening fractions are 0.25, 0.35, and 0.50; examples include Dhamra → Haldia and Dhamra → Paradip. Remaining-parcel feasibility uses the existing draft/port rules.
+
+### 6.2 Deterministic CBC MILP
+
+`backend/optimizer/milp_solver.py` builds a deterministic MILP solved by OR-Tools CBC:
+
+- Continuous ending inventory per period, bounded by `[safety_stock_t, max_inventory_t]`.
+- Integer shipment counts per candidate option and period, capped by `max_shipments_per_period`.
+- Candidate options come from origin/vessel-class parcel grids filtered by feasibility; lightening options are added when enabled.
+- Inventory balance links prior inventory, shipments, demand, and initial inventory; holding cost applies to period-ending inventory; shipment options carry their voyage cost.
+- Solved statuses are `OPTIMAL`/`FEASIBLE`. Unsolved results keep the schema but return null costs and empty schedules rather than fabricated figures.
+
+### 6.3 Two-stage stochastic risk-averse optimization
+
+`backend/optimizer/scenarios.py` uses the Stage 2 ARIMA 80% interval as period-aggregated BDI scenarios: `yhat_lower → p10`, `yhat → p50`, `yhat_upper → p90` (default 20 trading days per period). First-stage shipment counts and ending inventories are shared across scenarios. With default weights `p10=0.2`, `p50=0.6`, `p90=0.2`, the objective is:
+
+```text
+(1 - risk_aversion_p90) * E[cost] + risk_aversion_p90 * cost_p90
+```
+
+`compare_optimizer_vs_baseline(...)` compares the full lightening-enabled plan against a rigid direct-only Panamax baseline. It reports statuses, `feasibility_unlocked` when only the optimizer solves, expected/p90 savings only when both solve, and demurrage delta; unavailable metrics are null/`N/A`.
+
+### 6.4 Reported benchmarks and interpretation
+
+The CLI `python -m backend.optimizer.scenarios` reproduces:
+
+- **Paradip:** optimizer OPTIMAL, expected cost **$3,467,991.02**, p90 **$4,013,490.17**; rigid direct-only Panamax baseline OPTIMAL, expected **$3,817,497.53**, p90 **$4,413,596.60**. The **9.16%** expected cost difference (**$349,506.51**) is a **controlled scenario ablation against that rigid baseline under unverified assumptions**, not an audited real-world saving.
+- **Haldia:** optimizer OPTIMAL using one Handysize two-port lightening voyage per period via Dhamra; expected cost **$3,086,558.53**, p90 **$3,580,236.35**; rigid Panamax baseline INFEASIBLE → `FEASIBILITY UNLOCKED`; savings/demurrage delta are `N/A`.
+
+### 6.5 API and UI integration
+
+- `POST /api/optimize` accepts validated inputs, derives p10/p50/p90 periods from the ARIMA forecast, and returns `cost_basis`, `inputs`, `forecast_periods`, `optimizer`, `baseline`, and `comparison`.
+- Validation errors return HTTP 422; domain `ValueError`s return HTTP 400; missing processed BDI data yields HTTP 500. Missing model artifacts are auto-trained.
+- Streamlit **Tab 4** calls `backend.service.optimize_procurement_schedule(...)`; the frontend does not import optimizer internals directly.
+
+---
+
+## 7. Repository Mapping
+
+```text
+margdarshak/
+├── backend/
+│   ├── app.py                       # FastAPI endpoints and validation
+│   ├── service.py                   # Shared forecast/recommend/optimizer orchestration
+│   ├── forecasting/
+│   │   ├── forecast.py              # ARIMA serving, auto-train fallback, freshness
+│   │   ├── train_model.py           # ARIMA default; lazy Prophet opt-in
+│   │   ├── validate.py              # Holdout validation and metrics
+│   │   └── benchmark.py             # Stage 2 walk-forward benchmark
+│   ├── vessel_recommender/recommend.py  # Feasibility, cached routes, voyage economics
+│   ├── rules/                       # Risk flags, seasonal/FX/idle/composite, market timing
+│   └── optimizer/
+│       ├── voyage_model.py          # Direct + two-port lightening costs
+│       ├── milp_solver.py           # Deterministic CBC MILP
+│       └── scenarios.py             # Stochastic p10/p50/p90 plan comparison
+├── data/
+│   ├── clean.py                     # BDI cleaning/resampling
+│   ├── refresh_bdi.py               # --from-csv / --fetch refresh + retrain
+│   ├── generate_routes.py           # Dev-only searoute cache generation
+│   ├── processed/bdi_clean.csv      # Processed daily BDI series
+│   └── reference/                   # ports, origin_ports, vessel_specs, routes,
+│                                    # cyclone_risk, optimizer_assumptions
+├── frontend/
+│   ├── streamlit_app.py             # App shell and sidebar
+│   ├── styles.py                    # Custom CSS
+│   └── tabs/                        # cost_timing, feasibility, risk_analysis,
+│                                    # procurement_optimizer
+├── docs/
+│   ├── STAGE2_BENCHMARK.md          # Exact walk-forward tables/protocol
+│   └── STAGE3_OPTIMIZER.md          # Optimizer formulas, API, benchmarks
+├── tests/                           # Pytest regression/unit/API/UI tests
+├── .github/workflows/ci.yml         # Python 3.11/3.12 CI
+├── requirements.txt                 # Lean base runtime dependencies
+├── requirements-dev.txt             # pytest, searoute (dev only)
+├── requirements-optional.txt        # Opt-in Prophet + CmdStanPy
+└── TECHNOLOGY_AND_ALGORITHMS.md     # This document
+```
+
+---
+
+## 8. Operational Limitations
+
+1. **Forecast accuracy and calibration:** ARIMA is not universally better than Naive; see the six-horizon table above. Forecasts are BDI composite index points, not guaranteed fixture quotes.
+2. **Freshness:** historical BDI can go stale. The 7-day guard and `STALE_DATA` verdict are safety disclosures, not live market feeds. Use `refresh_bdi.py` before operational reliance.
+3. **Unverified port and cost data:** beam, handling rates, congestion, and all Stage 3 USD assumptions are illustrative/unverified; origin-port fields and some drafts are provisional. Cost comparisons are scenario ablations, not audited savings.
+4. **Optional Prophet toolchain:** `requirements-optional.txt` may require compiling CmdStan and is intentionally excluded from base install/CI.
+5. **No database:** reference JSON, cached routes, and serialized model artifacts are the persistence layer; this is appropriate for read-mostly decision support at this scope.

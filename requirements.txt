@@ -12,8 +12,6 @@ scipy>=1.11,<2
 pyarrow>=14,<26
 requests>=2.31,<3
 
-prophet>=1.1.5,<2
-cmdstanpy>=1.2,<2
 holidays>=0.40,<1
 matplotlib>=3.8,<4
 pillow>=10,<13

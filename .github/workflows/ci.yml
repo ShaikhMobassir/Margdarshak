@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+
+      - name: Run tests (clean checkout auto-trains missing model)
+        run: pytest -q
+
+      - name: Validate forecasting model
+        run: python backend/forecasting/validate.py
+
+      - name: Static hygiene checks
+        run: |
+          if git grep -n 'use_container_width' -- frontend/; then
+            echo "Found deprecated use_container_width in frontend/"
+            exit 1
+          fi
+          if git grep -n 'SIH26006' -- . ':!.github/workflows/ci.yml'; then
+            echo "Found stale SIH26006 reference"
+            exit 1
+          fi

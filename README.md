@@ -25,6 +25,14 @@ cd margdarshak
 pip install -r requirements.txt
 ```
 
+The default ARIMA forecast engine and the full dashboard need only the base
+requirements. Prophet is opt-in (`--engine prophet`) and additionally requires
+its optional dependency group:
+
+```bash
+pip install -r requirements-optional.txt
+```
+
 ### Prepare Data & Train Model (first time only)
 
 ```bash
@@ -61,26 +69,31 @@ Dashboard available at: http://localhost:8501
 
 ```
 margdarshak/
+├── .github/
+│   └── workflows/ci.yml                # Python 3.11/3.12 CI: tests, validation, hygiene
 ├── data/
 │   ├── raw/Baltic_Dry_Index_Historical_Data.csv  # Historical BDI observations
 │   ├── raw/usd_inr_historical.csv      # Real USD/INR historical rates (RBI Archive)
 │   ├── reference/vessel_specs.json     # Vessel class specifications
 │   ├── reference/ports.json            # Destination ports with state mapping
 │   ├── reference/origin_ports.json     # Origin ports (overseas loading ports)
+│   ├── reference/routes.json           # Cached searoute sea-lane distances
 │   ├── reference/cyclone_risk.json     # IMD/RSMC cyclone landfall climatology
 │   ├── reference/optimizer_assumptions.json # Unverified scenario assumptions with provenance
 │   ├── processed/bdi_clean.csv         # Cleaned daily BDI data
 │   ├── README.md                       # BDI dataset and cleaning documentation
-│   └── clean.py                        # Data cleaning pipeline
+│   ├── clean.py                        # Data cleaning pipeline
+│   ├── generate_routes.py              # Regenerates routes.json using searoute (dev only)
+│   └── refresh_bdi.py                  # Refresh BDI via --from-csv or --fetch, merge, retrain
 ├── backend/
 │   ├── app.py                          # FastAPI orchestration layer
 │   ├── service.py                      # Shared service orchestration (forecast, recommendation, optimizer)
 │   ├── forecasting/
 │   │   ├── train_model.py              # Model training (ARIMA default; Prophet opt-in)
 │   │   ├── validate.py                 # Cross-validation & MAPE
-│   │   └── forecast.py                 # Forecast serving
+│   │   └── forecast.py                 # Forecast serving & data freshness guard
 │   ├── vessel_recommender/
-│   │   └── recommend.py                # Feasibility & cost ranking
+│   │   └── recommend.py                # Feasibility, cached-route voyage economics & ranking
 │   ├── optimizer/
 │   │   ├── voyage_model.py             # S3.1 direct + two-port lightening voyage costs
 │   │   ├── milp_solver.py              # S3.2 deterministic CBC procurement MILP
@@ -91,15 +104,25 @@ margdarshak/
 │       ├── fx_risk.py                  # RBI USD/INR exchange rate risk (20% weight)
 │       ├── composite_risk.py           # Weighted composite scoring engine
 │       ├── idle_time.py                # Fleet utilization & parcel geometry (10% weight)
-│       └── market_timing.py            # Optimal 7-day charter entry window
+│       └── market_timing.py            # Charter timing with stale-data/no-edge guards
 ├── artifacts/                          # Gitignored trained artifacts
-│   ├── model_bdi.pkl                   # Trained model artifact
+│   ├── model_bdi.pkl                   # Trained model artifact (auto-trained if missing)
 │   └── model_bdi.meta.json             # Training and holdout evaluation metadata
 ├── docs/
 │   ├── STAGE2_BENCHMARK.md             # Stage 2 walk-forward benchmark
 │   └── STAGE3_OPTIMIZER.md             # Stage 3 optimizer methodology and benchmarks
 ├── frontend/
-│   └── streamlit_app.py                # Streamlit dashboard (Tabs 1–4)
+│   ├── streamlit_app.py                # Streamlit entrypoint and shared sidebar/state
+│   ├── styles.py                       # Custom maritime CSS/design system
+│   └── tabs/
+│       ├── cost_timing.py              # Tab 1: forecast, costs & timing
+│       ├── feasibility.py              # Tab 2: vessel feasibility & ranking
+│       ├── risk_analysis.py            # Tab 3: composite risk analysis
+│       └── procurement_optimizer.py    # Tab 4: Stage 3 procurement optimizer
+├── tests/                              # Pytest suite
+├── requirements.txt                    # Lean runtime dependencies (default ARIMA stack)
+├── requirements-dev.txt                # Dev-only tools (pytest, searoute)
+├── requirements-optional.txt           # Opt-in Prophet/CmdStanPy dependencies
 ├── Procfile                            # Deployment start command
 └── README.md
 ```
@@ -146,11 +169,13 @@ details: `docs/STAGE3_OPTIMIZER.md`.
 
 ## Route Distance & Voyage Economics Engine
 
-Rather than looking up or guessing maritime distances, route distances are computed mathematically using real geographic coordinates and the **Haversine great-circle formula**, adjusted by a **1.10x multiplier** to approximate realistic maritime routes around coastlines, straits, and navigation channels:
+Route distances are precomputed maritime sea-lane distances generated with the `searoute` library and cached in `data/reference/routes.json`. Runtime requests read those cached distances; they do not compute raw Haversine great-circle distances or apply an ad hoc detour multiplier. Regenerating the cache with `data/generate_routes.py` is a development-only task (`searoute` is listed in `requirements-dev.txt` and is never a runtime dependency).
 
-$$\text{Voyage Days (Sea)} = \frac{\text{Adjusted Distance (nm)}}{13.0 \text{ knots} \times 24 \text{ hrs/day}}$$
+$$\text{Voyage Days (Sea)} = \frac{\text{Cached Sea-Lane Distance (nm)}}{13.0 \text{ knots} \times 24 \text{ hrs/day}}$$
 
-Total turnaround turnaround time includes:
+Tab 1 also offers an optional custom daily TCE quote override (`User TCE + Scenario Ops`), allowing the user to anchor voyage economics to their own fixture quote instead of the modeled TCE.
+
+Total turnaround time includes:
 - **Sea Days:** Transit time at a standard laden dry bulk carrier speed of 13.0 knots.
 - **Berth Days:** Calculated from cargo quantity divided by port cargo handling rates (loading at origin, discharge at destination).
 - **Congestion Days:** Port waiting estimates.
@@ -165,7 +190,7 @@ Total turnaround turnaround time includes:
 
 ## Forecasting
 
-- **Engine:** ARIMA (`ARIMAModelAdapter`), promoted from the Stage 2 walk-forward benchmark as the default production engine (`engine="arima"`); Prophet remains available via explicit `--engine prophet` opt-in.
+- **Engine:** ARIMA (`statsmodels`) is the default production forecaster (`engine="arima"`). Prophet remains an explicit opt-in via `--engine prophet` and requires the optional dependencies in `requirements-optional.txt` (`pip install -r requirements-optional.txt`).
 - **Configuration:** 80% prediction intervals; ARIMA order selected by bounded AIC grid search over `(p, 1, q)` with `p, q ∈ {0, 1, 2}`.
 - **Training & Evaluation:**
   - **Validation:** A 45-trading-day fixed-origin holdout is evaluated against naive last-value persistence and recorded in `artifacts/model_bdi.meta.json`.
@@ -173,12 +198,31 @@ Total turnaround turnaround time includes:
   - **Production Refit:** After holdout evaluation, the final ARIMA model is refit on the full clean BDI series through `2026-09-01`; forecasts start strictly on the next trading day (`2026-09-02`).
   - **Prophet Opt-In:** `--engine prophet` retains the 3-year calendar training window; `--mcmc` (Prophet only) enables full Bayesian posterior sampling.
 - **Sub-Index / Units:** Forecasts remain strictly in composite BDI index points; no fabricated vessel-class multipliers are applied.
-- **Future Enhancements:** 
+- **Future Enhancements:**
   - **Bunker Fuel Price Regressor:** A documented stub exists (`backend/forecasting/fuel_regressor.py`) to incorporate VLSFO prices as a model regressor. It is deliberately left unconnected and unimplemented until genuine historical fuel price data (`data/raw/vlsfo_price_historical.csv`) is provided, maintaining the project's standard against using fabricated/synthetic data for features.
 
-### Stage 2 Walk-Forward Benchmark
+### Forecast Performance & Limitations
 
-`docs/STAGE2_BENCHMARK.md` compares 5 models (`naive`, `ets`, `arima`, `prophet`, `lightgbm`) across 8 shared origins at horizons h=5, 20, and 45 trading days (step=60, min_train_rows=750, n_splits=8). **ARIMA** was selected to replace **Prophet** based on interval calibration and average error: ARIMA achieved **83.1%** empirical 80% PI coverage (+3.1 pp vs 80%) and **0.951** average relative MAE vs. Naive, while Prophet achieved 70.1% coverage (-9.9 pp under-coverage). Full tables and protocol details: `docs/STAGE2_BENCHMARK.md`.
+`docs/STAGE2_BENCHMARK.md` compares 5 models (`naive`, `ets`, `arima`, `prophet`, `lightgbm`) across 8 shared origins at horizons h=5, 10, 20, 45, 60, and 90 trading days (step=60, min_train_rows=750, n_splits=8). The exact ARIMA vs. Naive persistence results are:
+
+| Horizon (trading days) | ARIMA MAE | Naive MAE | ARIMA RMSE | Naive RMSE | ARIMA MAPE % | Naive MAPE % | ARIMA Rel MAE vs Naive | ARIMA 80% PI coverage | Naive 80% PI coverage |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 | 101.299 | 88.575 | 112.569 | 100.258 | 5.76 | 5.19 | 1.144 | 85.0% | 80.0% |
+| 10 | 135.899 | 123.025 | 149.922 | 138.817 | 7.65 | 7.03 | 1.105 | 90.0% | 77.5% |
+| 20 | 176.986 | 169.775 | 207.415 | 202.004 | 9.99 | 9.51 | 1.042 | 95.0% | 78.8% |
+| 45 | 255.195 | 256.119 | 299.850 | 306.896 | 14.58 | 14.56 | 0.996 | 96.7% | 78.1% |
+| 60 | 286.711 | 288.048 | 335.988 | 342.231 | 17.43 | 17.45 | 0.995 | 97.5% | 81.7% |
+| 90 | 340.573 | 344.818 | 403.241 | 412.195 | 19.73 | 19.94 | 0.988 | 98.3% | 82.4% |
+
+- **Accuracy limitation:** ARIMA loses to Naive persistence at short horizons 5, 10, and 20 days (relative MAE 1.144, 1.105, 1.042), and only narrowly beats Naive at 45, 60, and 90 days (0.996, 0.995, 0.988).
+- **Calibration limitation:** Mean 80% PI coverage is **93.8%** for ARIMA (+13.7 pp over-coverage) versus **79.7%** for Naive (-0.3 pp, near calibration). The benchmark report's formal selection rule therefore recommended Naive; ARIMA remains the production default and this limitation is disclosed rather than hidden.
+- **Refresh workflow:** BDI observations become stale as time advances. Refresh the processed series and retrain the model with:
+  ```bash
+  python data/refresh_bdi.py --from-csv /path/to/bdi.csv
+  # or fetch the latest series:
+  python data/refresh_bdi.py --fetch
+  ```
+  The refresh path merges and deduplicates observations before retraining. `get_data_freshness()` flags data older than **7 days** as stale, and market timing returns `STALE_DATA` rather than presenting historical forecasts as current advice. Full benchmark tables and protocol: `docs/STAGE2_BENCHMARK.md`.
 
 ---
 
@@ -195,6 +239,11 @@ ending inventories across the three BDI scenarios and minimizes
 Streamlit **Tab 4: Procurement Optimizer** exposes the same flow through
 `backend.service.optimize_procurement_schedule(...)`.
 
+Because all cost inputs are unverified scenario assumptions, the benchmark
+deltas below are **controlled scenario ablations against a rigid direct-only
+Panamax baseline under unverified assumptions**, not audited real-world
+savings. They show how the model behaves within its declared cost basis.
+
 Run the reproducible benchmark from the repository root:
 
 ```bash
@@ -205,9 +254,9 @@ python -m backend.optimizer.scenarios
   max inventory 200,000 MT): optimizer **OPTIMAL** with expected cost
   **$3,467,991.02** and p90 cost **$4,013,490.17**, versus rigid Panamax
   baseline **OPTIMAL** at **$3,817,497.53** expected and **$4,413,596.60** p90.
-  Expected savings are **$349,506.51 (9.16%)**; p90 savings are
-  **$400,106.43 (9.07%)**; demurrage delta is **-$48,000.00**; feasibility
-  unlocked: **NO**.
+  Controlled scenario cost difference vs. the rigid direct-only Panamax
+  baseline is **$349,506.51 (9.16%)** expected and **$400,106.43 (9.07%)**
+  at p90; demurrage delta is **-$48,000.00**; feasibility unlocked: **NO**.
 - **Haldia benchmark** (Newcastle → Haldia, 40,000 MT/period, 3 periods, max
   inventory 150,000 MT): optimizer **OPTIMAL** via one Handysize two-port
   lightening voyage per period through the primary deep port Dhamra (39,999 t

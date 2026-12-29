@@ -1,0 +1,6 @@
+# Optional Prophet forecasting engine (opt-in via --engine prophet).
+# The default ARIMA engine does not require these packages or a CmdStan toolchain.
+# Install with: pip install -r requirements-optional.txt
+-r requirements.txt
+prophet>=1.1.5,<2
+cmdstanpy>=1.2,<2
