@@ -8,7 +8,24 @@ the charterer should fix contracts immediately ("CHARTER NOW"), defer
 commitment ("WAIT FOR WINDOW"), or track developments closely ("MONITOR").
 """
 
+from datetime import date, datetime
 from typing import List, Dict, Any
+
+
+MIN_TIMING_EDGE_PCT = 2.0
+
+
+def _to_date(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if hasattr(value, "date"):
+        return value.date()
+    text = str(value).strip()
+    return date.fromisoformat(text[:10])
 
 
 def _confidence_descriptor(volatility_pct: float) -> str:
@@ -25,7 +42,10 @@ def _confidence_descriptor(volatility_pct: float) -> str:
 
 def find_optimal_entry_window(
     forecast_data: List[Dict[str, Any]],
-    window_days: int = 7
+    window_days: int = 7,
+    is_stale: bool = False,
+    as_of_date=None,
+    last_observation_date=None,
 ) -> Dict[str, Any]:
     """
     Identify the optimal chartering entry window across the forecast horizon.
@@ -37,7 +57,11 @@ def find_optimal_entry_window(
     3. Examines all candidate windows within 5% of the minimum cost. Selects
        the candidate with the lowest confidence band width (volatility),
        favoring price certainty over negligible price savings.
-    4. Evaluates the current/nearest-term window (Day 1 to window_days):
+    4. Returns "STALE_DATA" when the dataset is stale or the forecast window
+       ends before as_of_date.
+    5. Returns "MONITOR" / NO_TIMING_EDGE when the forecast offers less than
+       MIN_TIMING_EDGE_PCT expected advantage against the horizon baseline.
+    6. Otherwise evaluates the current/nearest-term window (Day 1 to window_days):
        - If the current window is already within 5% of the optimal future window,
          or if rates are upward-trending, recommends "CHARTER NOW" (since near-term
          windows carry the highest model accuracy and avoid operational deferral risk).
@@ -50,25 +74,34 @@ def find_optimal_entry_window(
         forecast_data: List of dicts: [{"ds": "YYYY-MM-DD", "yhat": float,
                                        "yhat_lower": float, "yhat_upper": float}, ...]
         window_days: Size of rolling contracting window in calendar days (default 7).
+        is_stale: Whether the underlying dataset is stale relative to as_of_date.
+        as_of_date: Optional evaluation date used to detect historical forecasts.
+        last_observation_date: Optional latest dataset observation date for messaging.
 
     Returns:
         Structured dict with keys:
-        - recommended_window_start: ISO date string
-        - recommended_window_end: ISO date string
+        - recommended_window_start / window_start: ISO date string
+        - recommended_window_end / window_end: ISO date string
         - expected_avg_rate: float (mean yhat across recommended window)
         - expected_confidence: float (volatility % across recommended window)
         - pct_below_horizon_avg: float (% savings vs full horizon average)
-        - verdict: "CHARTER NOW" | "WAIT FOR WINDOW" | "MONITOR"
+        - verdict: "CHARTER NOW" | "WAIT FOR WINDOW" | "MONITOR" | "STALE_DATA"
+        - label / verdict_label: human-readable verdict label
         - reasoning: str (explainable, data-tied operational rationale)
     """
     if not forecast_data:
         return {
             "recommended_window_start": None,
             "recommended_window_end": None,
+            "window_start": None,
+            "window_end": None,
             "expected_avg_rate": 0.0,
             "expected_confidence": 0.0,
             "pct_below_horizon_avg": 0.0,
             "verdict": "MONITOR",
+            "label": "MONITOR",
+            "verdict_label": "MONITOR",
+            "reason_code": "NO_DATA",
             "reasoning": "No forecast data available to compute market entry timing.",
         }
 
@@ -146,10 +179,97 @@ def find_optimal_entry_window(
     curr_conf = _confidence_descriptor(current_window["volatility"])
     best_conf = _confidence_descriptor(best_future_window["volatility"])
 
+    last_forecast_date = _to_date(forecast_data[-1].get("ds"))
+    as_of = _to_date(as_of_date)
+    forecast_window_is_past = (
+        as_of is not None
+        and last_forecast_date is not None
+        and last_forecast_date < as_of
+    )
+
+    if is_stale or forecast_window_is_past:
+        recommended = current_window
+        pct_below = ((horizon_avg - curr_rate) / horizon_avg * 100.0) if horizon_avg > 0 else 0.0
+        observed_end = (
+            last_observation_date
+            or (
+                last_forecast_date.isoformat()
+                if last_forecast_date is not None
+                else "an unknown date"
+            )
+        )
+        forecast_end_text = (
+            last_forecast_date.isoformat()
+            if last_forecast_date is not None
+            else "an unknown date"
+        )
+        reasoning = (
+            f"HISTORICAL / STALE DATA: the dataset ends on {observed_end} and the "
+            f"forecast window ends on {forecast_end_text}"
+            + (
+                f" (before as-of date {as_of.isoformat()})"
+                if forecast_window_is_past and as_of is not None
+                else ""
+            )
+            + ". This historical forecast cannot support live chartering timing "
+            "decisions. Refresh the dataset with `python -m data.refresh_bdi "
+            "--from-csv <path>` or `python -m data.refresh_bdi --fetch` and "
+            "regenerate the forecast before making live timing decisions."
+        )
+        return {
+            "recommended_window_start": recommended["start"],
+            "recommended_window_end": recommended["end"],
+            "window_start": recommended["start"],
+            "window_end": recommended["end"],
+            "expected_avg_rate": recommended["avg_rate"],
+            "expected_confidence": recommended["volatility"],
+            "pct_below_horizon_avg": round(pct_below, 1),
+            "verdict": "STALE_DATA",
+            "label": "HISTORICAL / STALE DATA",
+            "verdict_label": "HISTORICAL / STALE DATA",
+            "reason_code": "STALE_DATA",
+            "reasoning": reasoning,
+            "current_window_avg_rate": curr_rate,
+            "horizon_avg_rate": round(horizon_avg, 2),
+            "savings_vs_now_pct": round(savings_vs_now_pct, 1),
+        }
+
+    timing_edge_pct = max(0.0, savings_vs_now_pct, best_vs_horizon_pct)
+    if timing_edge_pct < MIN_TIMING_EDGE_PCT:
+        recommended = current_window
+        pct_below = ((horizon_avg - curr_rate) / horizon_avg * 100.0) if horizon_avg > 0 else 0.0
+        reasoning = (
+            f"The forecast curve is flat/mean-reverting: the best entry window "
+            f"offers only {timing_edge_pct:.1f}% expected advantage versus the "
+            f"horizon baseline, below the {MIN_TIMING_EDGE_PCT:.1f}% meaningful-edge "
+            f"threshold. The forecast shows no statistically meaningful rate edge "
+            f"across the horizon; monitor spot movements instead of committing on "
+            f"a timing signal."
+        )
+        return {
+            "recommended_window_start": recommended["start"],
+            "recommended_window_end": recommended["end"],
+            "window_start": recommended["start"],
+            "window_end": recommended["end"],
+            "expected_avg_rate": recommended["avg_rate"],
+            "expected_confidence": recommended["volatility"],
+            "pct_below_horizon_avg": round(pct_below, 1),
+            "verdict": "MONITOR",
+            "label": "NO TIMING EDGE",
+            "verdict_label": "NO TIMING EDGE",
+            "reason_code": "NO_TIMING_EDGE",
+            "reasoning": reasoning,
+            "current_window_avg_rate": curr_rate,
+            "horizon_avg_rate": round(horizon_avg, 2),
+            "savings_vs_now_pct": round(savings_vs_now_pct, 1),
+        }
+
     # Decision Logic:
     # A. If current window is already the minimum, or within 5% of the minimum:
     if savings_vs_now_pct <= 5.0 or best_future_window["index"] == 0:
         verdict = "CHARTER NOW"
+        verdict_label = "CHARTER NOW"
+        reason_code = "CHARTER_NOW"
         recommended = current_window
         pct_below = ((horizon_avg - curr_rate) / horizon_avg * 100.0) if horizon_avg > 0 else 0.0
 
@@ -168,6 +288,8 @@ def find_optimal_entry_window(
     # B. If future window offers savings, but confidence band is extremely wide (>75%) and savings are small (<10%):
     elif best_future_window["volatility"] > 75.0 and savings_vs_now_pct < 10.0:
         verdict = "MONITOR"
+        verdict_label = "MONITOR"
+        reason_code = "MONITOR"
         recommended = best_future_window
         pct_below = best_vs_horizon_pct
 
@@ -181,6 +303,8 @@ def find_optimal_entry_window(
     # C. Clear future dip with meaningful savings (>5%):
     else:
         verdict = "WAIT FOR WINDOW"
+        verdict_label = "WAIT FOR WINDOW"
+        reason_code = "WAIT_WINDOW"
         recommended = best_future_window
         pct_below = best_vs_horizon_pct
 
@@ -194,10 +318,15 @@ def find_optimal_entry_window(
     return {
         "recommended_window_start": recommended["start"],
         "recommended_window_end": recommended["end"],
+        "window_start": recommended["start"],
+        "window_end": recommended["end"],
         "expected_avg_rate": recommended["avg_rate"],
         "expected_confidence": recommended["volatility"],
         "pct_below_horizon_avg": round(pct_below, 1),
         "verdict": verdict,
+        "label": verdict_label,
+        "verdict_label": verdict_label,
+        "reason_code": reason_code,
         "reasoning": reasoning,
         "current_window_avg_rate": curr_rate,
         "horizon_avg_rate": round(horizon_avg, 2),

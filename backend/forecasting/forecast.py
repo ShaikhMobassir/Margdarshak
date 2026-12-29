@@ -7,6 +7,7 @@ Works with either Prophet or SARIMAX models.
 import os
 import pickle
 import threading
+from datetime import date, datetime
 
 import pandas as pd
 import numpy as np
@@ -16,7 +17,90 @@ BACKEND_DIR = os.path.dirname(SCRIPT_DIR)
 PROJECT_ROOT = os.path.dirname(BACKEND_DIR)
 MODEL_DIR = os.path.join(PROJECT_ROOT, "artifacts")
 DATA_PATH = os.path.join(PROJECT_ROOT, "data", "processed", "bdi_clean.csv")
+MAX_DATA_AGE_DAYS = 7
 _MODEL_LOCK = threading.Lock()
+
+
+def _coerce_as_of_date(as_of_date):
+    if as_of_date is None:
+        return date.today()
+    if isinstance(as_of_date, datetime):
+        return as_of_date.date()
+    if isinstance(as_of_date, date):
+        return as_of_date
+    timestamp = pd.to_datetime(as_of_date, errors="raise")
+    if pd.isna(timestamp):
+        raise ValueError(f"Invalid as_of_date: {as_of_date!r}")
+    return timestamp.date()
+
+
+def get_data_freshness(as_of_date=None, data_path=None):
+    """Return freshness metadata for the canonical processed BDI CSV."""
+    as_of = _coerce_as_of_date(as_of_date)
+    resolved_path = DATA_PATH if data_path is None else data_path
+
+    missing_warning = (
+        f"BDI processed dataset not found at {resolved_path}. "
+        "Refresh it via `python -m data.refresh_bdi --from-csv <path>` "
+        "or `python -m data.refresh_bdi --fetch` before making live "
+        "timing decisions."
+    )
+    if not os.path.exists(resolved_path):
+        return {
+            "last_observation_date": None,
+            "data_age_days": None,
+            "is_stale": True,
+            "staleness_warning": missing_warning,
+        }
+
+    try:
+        frame = pd.read_csv(resolved_path)
+    except Exception as exc:
+        return {
+            "last_observation_date": None,
+            "data_age_days": None,
+            "is_stale": True,
+            "staleness_warning": (
+                f"Could not read BDI processed dataset at {resolved_path}: "
+                f"{exc}. Refresh it before making live timing decisions."
+            ),
+        }
+
+    if frame.empty or "date" not in frame.columns:
+        return {
+            "last_observation_date": None,
+            "data_age_days": None,
+            "is_stale": True,
+            "staleness_warning": missing_warning,
+        }
+
+    dates = pd.to_datetime(frame["date"], errors="coerce").dropna()
+    if dates.empty:
+        return {
+            "last_observation_date": None,
+            "data_age_days": None,
+            "is_stale": True,
+            "staleness_warning": missing_warning,
+        }
+
+    last_date = dates.max().date()
+    data_age_days = max((as_of - last_date).days, 0)
+    is_stale = data_age_days > MAX_DATA_AGE_DAYS
+    staleness_warning = None
+    if is_stale:
+        staleness_warning = (
+            f"BDI dataset ends on {last_date.isoformat()} "
+            f"({data_age_days} days old as of {as_of.isoformat()}). "
+            "Refresh it via `python -m data.refresh_bdi --from-csv <path>` "
+            "or `python -m data.refresh_bdi --fetch` before making live "
+            "timing decisions."
+        )
+    return {
+        "last_observation_date": last_date.isoformat(),
+        "data_age_days": data_age_days,
+        "is_stale": is_stale,
+        "staleness_warning": staleness_warning,
+    }
 
 
 def ensure_model_artifact(vessel_class="bdi"):

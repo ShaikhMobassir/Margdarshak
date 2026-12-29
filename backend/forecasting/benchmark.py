@@ -22,6 +22,7 @@ from backend.forecasting.metrics import (
     rmse,
 )
 
+DEFAULT_HORIZONS = (5, 10, 20, 45, 60, 90)
 PREDICTION_COLUMNS = ["ds", "yhat", "yhat_lower", "yhat_upper"]
 METRIC_COLUMNS = [
     "mae",
@@ -155,7 +156,7 @@ def _resolve_step(step, step_days):
 
 def generate_splits(
     df,
-    horizons=(5, 20, 45),
+    horizons=DEFAULT_HORIZONS,
     n_splits=8,
     step=60,
     min_train_rows=750,
@@ -241,7 +242,7 @@ def _validate_predictions(predictions, horizon, cutoff):
 def evaluate_models(
     df,
     model_factory,
-    horizons=(5, 20, 45),
+    horizons=DEFAULT_HORIZONS,
     n_splits=8,
     step=60,
     min_train_rows=750,
@@ -331,14 +332,16 @@ def _default_model_factories():
         "ets": ETSModelAdapter,
         "arima": ARIMAModelAdapter,
         "prophet": ProphetModelAdapter,
-        "lightgbm": LightGBMQuantileAdapter,
+        "lightgbm": lambda: LightGBMQuantileAdapter(
+            max_horizon=DEFAULT_HORIZONS[-1]
+        ),
     }
 
 
 def run_benchmark(
     df,
     model_factories=None,
-    horizons=(5, 20, 45),
+    horizons=DEFAULT_HORIZONS,
     n_splits=8,
     step=60,
     min_train_rows=750,
@@ -530,6 +533,8 @@ def _report_context(benchmark_results, metadata):
         "train_end": None,
         "h45_test_start": None,
         "h45_test_end": None,
+        "max_horizon_test_start": None,
+        "max_horizon_test_end": None,
     }
     if first_per_split is not None and "horizon" in first_per_split.columns:
         horizons = sorted({int(value) for value in first_per_split["horizon"]})
@@ -537,7 +542,7 @@ def _report_context(benchmark_results, metadata):
         horizons = sorted(int(value) for value in protocol_metadata["horizons"])
 
     if first_per_split is not None and horizons:
-        max_horizon = 45 if 45 in horizons else horizons[-1]
+        max_horizon = max(horizons)
         origin_rows = first_per_split.loc[
             first_per_split["horizon"] == max_horizon
         ].copy()
@@ -563,18 +568,33 @@ def _report_context(benchmark_results, metadata):
                 }
             )
         if origins:
-            cutoffs = {
-                "train_start": min(
-                    origin["train_start"] for origin in origins
-                ),
-                "train_end": max(origin["train_end"] for origin in origins),
-                "h45_test_start": min(
-                    origin["max_horizon_test_start"] for origin in origins
-                ),
-                "h45_test_end": max(
-                    origin["max_horizon_test_end"] for origin in origins
-                ),
-            }
+            cutoffs.update(
+                {
+                    "train_start": min(
+                        origin["train_start"] for origin in origins
+                    ),
+                    "train_end": max(
+                        origin["train_end"] for origin in origins
+                    ),
+                    "max_horizon_test_start": min(
+                        origin["max_horizon_test_start"] for origin in origins
+                    ),
+                    "max_horizon_test_end": max(
+                        origin["max_horizon_test_end"] for origin in origins
+                    ),
+                }
+            )
+            if 45 in horizons:
+                h45_rows = first_per_split.loc[
+                    first_per_split["horizon"] == 45
+                ]
+                if not h45_rows.empty:
+                    cutoffs["h45_test_start"] = _iso_date(
+                        h45_rows["test_start"].min()
+                    )
+                    cutoffs["h45_test_end"] = _iso_date(
+                        h45_rows["test_end"].max()
+                    )
 
     dataset_metadata = metadata.get("dataset")
     if not isinstance(dataset_metadata, Mapping):
@@ -741,10 +761,17 @@ def render_benchmark_markdown(benchmark_results, metadata):
         config_bits.append(f"n_splits={protocol_metadata['n_splits']}")
     if config_bits:
         lines.append(f"- **Configuration:** {', '.join(config_bits)}.")
+    display_horizon = horizons[-1] if horizons else 45
+    if display_horizon == 45:
+        display_test_start = cutoffs["h45_test_start"]
+        display_test_end = cutoffs["h45_test_end"]
+    else:
+        display_test_start = cutoffs["max_horizon_test_start"]
+        display_test_end = cutoffs["max_horizon_test_end"]
     lines.append(
         f"- **Cutoff span:** first training start {cutoffs['train_start']}; "
-        f"latest training cutoff {cutoffs['train_end']}; h=45 test windows "
-        f"span {cutoffs['h45_test_start']} to {cutoffs['h45_test_end']}."
+        f"latest training cutoff {cutoffs['train_end']}; h={display_horizon} "
+        f"test windows span {display_test_start} to {display_test_end}."
     )
     lines.append(
         "- **Zero-leakage guarantees:** models fit only on rows up to each "
@@ -781,6 +808,62 @@ def render_benchmark_markdown(benchmark_results, metadata):
             )
         )
     lines.append("")
+
+    model_names = set(comparison["model"].astype(str))
+    if {"arima", "naive"}.issubset(model_names):
+        naive_by_horizon = {
+            int(row["horizon"]): row
+            for _, row in comparison.loc[
+                comparison["model"] == "naive"
+            ].iterrows()
+        }
+        arima_wins = []
+        arima_losses = []
+        arima_ties = []
+        arima_rows = comparison.loc[
+            comparison["model"] == "arima"
+        ].sort_values("horizon")
+        for _, arima_row in arima_rows.iterrows():
+            horizon = int(arima_row["horizon"])
+            if horizon not in naive_by_horizon:
+                continue
+            naive_row = naive_by_horizon[horizon]
+            rel_mae = arima_row.get("rel_mae_vs_naive")
+            if rel_mae is None or pd.isna(rel_mae):
+                naive_mae = float(naive_row["mae"])
+                rel_mae = (
+                    float(arima_row["mae"]) / naive_mae
+                    if naive_mae != 0
+                    else float("nan")
+                )
+            detail = (
+                f"h={horizon} (Rel MAE {_format_number(float(rel_mae))}; "
+                f"ARIMA MAE {_format_number(arima_row['mae'])} vs Naive MAE "
+                f"{_format_number(naive_row['mae'])})"
+            )
+            if not math.isfinite(float(rel_mae)):
+                arima_ties.append(detail)
+            elif float(rel_mae) < 1.0:
+                arima_wins.append(detail)
+            elif float(rel_mae) > 1.0:
+                arima_losses.append(detail)
+            else:
+                arima_ties.append(detail)
+        lines.append("## ARIMA vs Naive Transparency")
+        lines.append("")
+        lines.append(
+            "- **ARIMA beats Naive:** "
+            + (", ".join(arima_wins) if arima_wins else "None")
+        )
+        lines.append(
+            "- **ARIMA loses to Naive:** "
+            + (", ".join(arima_losses) if arima_losses else "None")
+        )
+        lines.append(
+            "- **ARIMA ties Naive:** "
+            + (", ".join(arima_ties) if arima_ties else "None")
+        )
+        lines.append("")
 
     lines.append("## Point-Accuracy Winners by Horizon")
     lines.append("")
@@ -1031,7 +1114,7 @@ def main(argv=None):
     )
     parser.add_argument(
         "--horizons",
-        default="5,20,45",
+        default="5,10,20,45,60,90",
         help="Comma-separated forecast horizons in trading days.",
     )
     parser.add_argument("--n-splits", type=int, default=8)

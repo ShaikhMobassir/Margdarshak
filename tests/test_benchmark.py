@@ -39,7 +39,9 @@ def _synthetic_df(periods=1700):
 
 def _synthetic_benchmark_results():
     periods = 1300
-    splits = generate_splits(_synthetic_df(periods=periods))
+    splits = generate_splits(
+        _synthetic_df(periods=periods), horizons=(5, 20, 45)
+    )
     origins = list(dict.fromkeys(split["origin"] for split in splits))
     model_specs = {
         "naive": {
@@ -234,8 +236,10 @@ def test_shared_splits_default_horizons_and_min_train_rows():
     df = _synthetic_df(periods=1500)
     splits = generate_splits(df)
 
-    assert sorted({split["horizon"] for split in splits}) == [5, 20, 45]
-    assert len(splits) == 24
+    assert sorted({split["horizon"] for split in splits}) == [
+        5, 10, 20, 45, 60, 90
+    ]
+    assert len(splits) == 48
     assert all(len(split["train"]) >= 750 for split in splits)
 
     with pytest.raises(ValueError, match="Not enough observations"):
@@ -573,7 +577,9 @@ def test_save_benchmark_json_round_trip(tmp_path):
     assert payload["metadata"]["row_count_np"] == 1300
     assert isinstance(payload["metadata"]["row_count_np"], int)
 
-    expected_splits = generate_splits(_synthetic_df(periods=1300))
+    expected_splits = generate_splits(
+        _synthetic_df(periods=1300), horizons=(5, 20, 45)
+    )
     h45_splits = [
         split for split in expected_splits if split["horizon"] == 45
     ]

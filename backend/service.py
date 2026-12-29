@@ -1,6 +1,7 @@
 """Streamlit-free facade for backend orchestration used by the frontend."""
 
 import os
+from datetime import date
 
 import backend.forecasting.forecast as _forecast
 import backend.optimizer.scenarios as _scenarios
@@ -93,6 +94,7 @@ def recommend_voyage(
 
     # Step 1: Get composite BDI forecast (used for the chart and as fallback).
     forecast_data = get_forecast("bdi", horizon_days)
+    data_freshness = _forecast.get_data_freshness()
 
     # Step 2: Build per-vessel-class rate lookup. Index forecasts are not
     # charter rates; USD/day economics stay unavailable until an explicit
@@ -239,6 +241,7 @@ def recommend_voyage(
             "Port congestion estimates (days) are demonstration figures for "
             "modeling turnaround time, not measured real-time telemetry."
         ),
+        "data_freshness": data_freshness,
     }
 
     port_warnings = []
@@ -293,7 +296,13 @@ def recommend_voyage(
             "anything beyond a demo."
         )
 
-    market_timing = find_optimal_entry_window(forecast_data, window_days=7)
+    market_timing = find_optimal_entry_window(
+        forecast_data,
+        window_days=7,
+        is_stale=data_freshness["is_stale"],
+        as_of_date=date.today(),
+        last_observation_date=data_freshness["last_observation_date"],
+    )
 
     return {
         "forecast": forecast_data,
@@ -513,4 +522,5 @@ def optimize_procurement_schedule(
         "optimizer": comparison_result["optimizer"],
         "baseline": comparison_result["baseline"],
         "comparison": comparison_result["comparison"],
+        "data_freshness": _forecast.get_data_freshness(),
     }
