@@ -1,5 +1,6 @@
 """Streamlit-free facade for backend orchestration used by the frontend."""
 
+import math
 import os
 from datetime import date
 
@@ -61,6 +62,78 @@ def recommend_vessel(cargo_qty_tonnes, origin_port, dest_port, rate_lookup):
         dest_port,
         rate_lookup,
     )
+
+
+def _validate_custom_tce_usd_per_day(custom_tce_usd_per_day):
+    if custom_tce_usd_per_day is None:
+        return None
+    if (
+        isinstance(custom_tce_usd_per_day, bool)
+        or not isinstance(custom_tce_usd_per_day, (int, float))
+        or not math.isfinite(custom_tce_usd_per_day)
+        or custom_tce_usd_per_day <= 0
+    ):
+        raise ValueError(
+            "custom_tce_usd_per_day must be a positive finite number"
+        )
+    return float(custom_tce_usd_per_day)
+
+
+def estimate_direct_voyage_scenarios(
+    cargo_qty_tonnes,
+    origin,
+    destination,
+    avg_bdi,
+    custom_tce_usd_per_day=None,
+):
+    """Estimate direct voyage costs using scenario assumptions or a user TCE."""
+    custom_tce = _validate_custom_tce_usd_per_day(custom_tce_usd_per_day)
+    assumptions = _voyage_model.load_optimizer_assumptions()
+    if custom_tce is None:
+        cost_basis = _voyage_model.COST_BASIS
+        cost_basis_label = "Scenario Est. (Unverified)"
+    else:
+        cost_basis = "user_tce_quote_with_scenario_voyage_assumptions"
+        cost_basis_label = "User TCE + Scenario Ops"
+
+    scenarios = {}
+    for vessel_class in ("Handysize", "Supramax", "Panamax", "Capesize"):
+        scenario = _voyage_model.estimate_direct_voyage(
+            origin,
+            destination,
+            vessel_class,
+            cargo_qty_tonnes,
+            avg_bdi,
+            assumptions,
+        )
+        scenario = dict(scenario)
+        scenario["cost_basis"] = cost_basis
+        if custom_tce is not None and scenario["feasible"]:
+            charter_hire_usd = custom_tce * (
+                scenario["sea_days"] + scenario["port_days"]
+            )
+            total_cost_usd = (
+                charter_hire_usd
+                + scenario["bunker_cost_usd"]
+                + scenario["port_cost_usd"]
+                + scenario["demurrage_cost_usd"]
+            )
+            scenario["tce_usd_per_day"] = custom_tce
+            scenario["charter_hire_usd"] = charter_hire_usd
+            scenario["total_cost_usd"] = total_cost_usd
+            scenario["landed_freight_usd_per_t"] = (
+                total_cost_usd / scenario["cargo_t"]
+            )
+        scenarios[vessel_class] = scenario
+
+    return {
+        "cost_basis": cost_basis,
+        "cost_basis_label": cost_basis_label,
+        "custom_tce_usd_per_day": custom_tce,
+        "bdi_index_points": float(avg_bdi),
+        "assumptions_source": "data/reference/optimizer_assumptions.json",
+        "scenarios": scenarios,
+    }
 
 
 def check_idle_time_risk(recommended_vessel_spec, cargo_qty_tonnes, forecast_data):
