@@ -17,6 +17,13 @@ TIER_MODERATE = 15   # 15-20%
 TIER_HIGH = 20       # 20-25%
 TIER_SEVERE = 25     # 25%+
 
+# ---------------------------------------------------------------------------
+# Realized volatility thresholds (30-day daily return std, %)
+# ---------------------------------------------------------------------------
+REALIZED_TIER_MODERATE_PCT = 2.0   # 2.0% - 3.5%
+REALIZED_TIER_HIGH_PCT = 3.5       # 3.5% - 5.0%
+REALIZED_TIER_SEVERE_PCT = 5.0     # >= 5.0%
+
 
 def _classify_tier(volatility_pct):
     """Return the severity tier label for a given volatility percentage."""
@@ -28,6 +35,41 @@ def _classify_tier(volatility_pct):
         return "moderate"
     else:
         return "low"
+
+
+def _classify_realized_regime(daily_std_pct):
+    """Return the title-case verdict label for realized daily volatility."""
+    if daily_std_pct >= REALIZED_TIER_SEVERE_PCT:
+        return "Severe"
+    elif daily_std_pct >= REALIZED_TIER_HIGH_PCT:
+        return "High"
+    elif daily_std_pct >= REALIZED_TIER_MODERATE_PCT:
+        return "Moderate"
+    else:
+        return "Low"
+
+
+def _compute_realized_volatility(historical_bdi, realized_window):
+    """Compute trailing daily return std and annualized vol from BDI prices."""
+    if historical_bdi is None:
+        return None, None
+    try:
+        values = np.asarray(historical_bdi, dtype=float).ravel()
+    except (TypeError, ValueError):
+        return None, None
+    values = values[np.isfinite(values) & (values > 0)]
+    if len(values) < 5 or realized_window < 2:
+        return None, None
+
+    returns_pct = np.diff(values) / values[:-1] * 100.0
+    recent_returns = returns_pct[-int(realized_window):]
+    if len(recent_returns) < 2:
+        return None, None
+    daily_std = float(np.std(recent_returns, ddof=1))
+    if not np.isfinite(daily_std):
+        return None, None
+    annualized = daily_std * float(np.sqrt(252))
+    return daily_std, annualized
 
 
 def _compute_trend(values):
@@ -84,12 +126,22 @@ def _derive_overall_verdict(highest_tier, pct_moderate_plus):
 
 
 def _build_recommendation(verdict, pct_flagged, peak_vol, peak_date,
-                          first_moderate_date, trend_direction, horizon_days):
+                          first_moderate_date, trend_direction, horizon_days,
+                          realized_volatility_pct=None,
+                          realized_annualized_volatility_pct=None):
     """
     Build a specific, data-driven recommendation sentence
     (not generic boilerplate).
     """
     parts = []
+
+    if realized_volatility_pct is not None:
+        parts.append(
+            f"Realized 30d BDI volatility is {realized_volatility_pct:.2f}% "
+            f"daily std (annualized {realized_annualized_volatility_pct:.1f}%), "
+            f"while the forecast interval spread peaks at {peak_vol:.1f}% "
+            f"on {peak_date}."
+        )
 
     if verdict in ("Severe", "High-Severe", "High"):
         parts.append(
@@ -132,6 +184,11 @@ def _build_recommendation(verdict, pct_flagged, peak_vol, peak_date,
                 f"First Moderate-tier day is {first_moderate_date}; "
                 f"contracting before then carries minimal rate uncertainty."
             )
+    elif realized_volatility_pct is not None:
+        parts.append(
+            "Realized market conditions remain in the Low volatility regime; "
+            "standard contracting terms are appropriate."
+        )
     else:
         parts.append(
             "Confidence bands remain narrow across the entire forecast "
@@ -142,12 +199,17 @@ def _build_recommendation(verdict, pct_flagged, peak_vol, peak_date,
     return " ".join(parts)
 
 
-def compute_risk_flags(forecast_data):
+def compute_risk_flags(forecast_data, historical_bdi=None, realized_window=30):
     """
-    Compute a structured risk analysis from forecast confidence bands.
+    Compute a structured risk analysis from forecast confidence bands,
+    using realized trailing BDI return volatility for the overall verdict.
 
     For each forecast point, computes:
         volatility_pct = (yhat_upper - yhat_lower) / yhat * 100
+
+    When historical_bdi has at least 5 positive observations, the overall
+    verdict is derived from the trailing realized daily return std
+    (pct_change * 100, ddof=1) over realized_window trading days.
 
     Returns a dict:
     {
@@ -158,6 +220,9 @@ def compute_risk_flags(forecast_data):
         "volatility_trend": str,            # "increasing" / "decreasing" / "stable"
         "volatility_trend_slope": float,    # pct-points per day
         "recommendation": str,
+        "volatility_basis": str,
+        "realized_volatility_30d_pct": float | None,
+        "realized_annualized_volatility_pct": float | None,
         "daily_volatility": [{"date": str, "volatility_pct": float}, ...],
         "daily_flags": [                    # only days at Moderate+
             {"date": str, "volatility_pct": float, "tier": str, "message": str},
@@ -165,15 +230,37 @@ def compute_risk_flags(forecast_data):
         ],
     }
     """
+    realized_daily_std, realized_annualized = _compute_realized_volatility(
+        historical_bdi, realized_window
+    )
+    if realized_daily_std is not None:
+        volatility_basis = "realized_30d_bdi_returns"
+        realized_volatility_30d_pct = round(realized_daily_std, 2)
+        realized_annualized_volatility_pct = round(realized_annualized, 2)
+    else:
+        volatility_basis = "forecast_interval_spread"
+        realized_volatility_30d_pct = None
+        realized_annualized_volatility_pct = None
+
     if not forecast_data:
+        empty_verdict = (
+            _classify_realized_regime(realized_daily_std)
+            if realized_daily_std is not None
+            else "Low"
+        )
         return {
-            "overall_verdict": "Low",
+            "overall_verdict": empty_verdict,
             "pct_days_flagged": 0,
             "peak_volatility": {"value": 0, "date": None},
             "first_moderate_date": None,
             "volatility_trend": "stable",
             "volatility_trend_slope": 0.0,
             "recommendation": "No forecast data available for risk analysis.",
+            "volatility_basis": volatility_basis,
+            "realized_volatility_30d_pct": realized_volatility_30d_pct,
+            "realized_annualized_volatility_pct": (
+                realized_annualized_volatility_pct
+            ),
             "daily_volatility": [],
             "daily_flags": [],
         }
@@ -252,10 +339,17 @@ def compute_risk_flags(forecast_data):
     pct_flagged = (flagged_count / total_days * 100) if total_days > 0 else 0
 
     trend_direction, trend_slope = _compute_trend(vol_values)
-    verdict = _derive_overall_verdict(highest_tier, pct_flagged)
+    if realized_daily_std is not None:
+        verdict = _classify_realized_regime(realized_daily_std)
+    else:
+        verdict = _derive_overall_verdict(highest_tier, pct_flagged)
     recommendation = _build_recommendation(
         verdict, pct_flagged, peak_vol, peak_date,
         first_moderate_date, trend_direction, total_days,
+        realized_volatility_pct=realized_volatility_30d_pct,
+        realized_annualized_volatility_pct=(
+            realized_annualized_volatility_pct
+        ),
     )
 
     return {
@@ -269,6 +363,11 @@ def compute_risk_flags(forecast_data):
         "volatility_trend": trend_direction,
         "volatility_trend_slope": trend_slope,
         "recommendation": recommendation,
+        "volatility_basis": volatility_basis,
+        "realized_volatility_30d_pct": realized_volatility_30d_pct,
+        "realized_annualized_volatility_pct": (
+            realized_annualized_volatility_pct
+        ),
         "daily_volatility": daily_volatility,
         "daily_flags": daily_flags,
     }

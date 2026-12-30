@@ -216,6 +216,18 @@ def compute_composite_risk(
         )
 
     # 4. Detailed breakdown per criterion for UI presentation
+    realized_vol_30d_pct = market_risk.get("realized_volatility_30d_pct")
+    if realized_vol_30d_pct is not None:
+        market_summary = (
+            f"{market_verdict} volatility -- 30d realized daily vol "
+            f"{realized_vol_30d_pct:.2f}% "
+            f"({market_risk.get('pct_days_flagged', 0):.0f}% of forecast days flagged)"
+        )
+    else:
+        market_summary = (
+            f"{market_verdict} volatility spread "
+            f"({market_risk.get('pct_days_flagged', 0):.0f}% of days flagged)"
+        )
     criteria_summary = {
         "market_volatility": {
             "name": "Market Rate Volatility",
@@ -224,8 +236,8 @@ def compute_composite_risk(
             "nominal_weight": DEFAULT_WEIGHTS["market_volatility"],
             "effective_weight": active_weights["market_volatility"],
             "contribution": round(market_score * active_weights["market_volatility"], 1),
-            "source": "Baltic Dry Index (Prophet Forecasting Engine)",
-            "summary": f"{market_verdict} volatility spread ({market_risk.get('pct_days_flagged', 0):.0f}% of days flagged)",
+            "source": "Baltic Dry Index (Realized 30d Returns + ARIMA Forecast)",
+            "summary": market_summary,
         },
         "seasonal_cyclone": {
             "name": "Seasonal Cyclone Risk",

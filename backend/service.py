@@ -1,5 +1,6 @@
 """Streamlit-free facade for backend orchestration used by the frontend."""
 
+import csv
 import math
 import os
 from datetime import date
@@ -17,6 +18,43 @@ from backend.rules.fx_risk import compute_fx_risk
 from backend.rules.market_timing import find_optimal_entry_window
 from backend.rules.risk_flags import compute_risk_flags
 from backend.rules.seasonal_risk import compute_seasonal_risk
+
+
+def _load_historical_bdi():
+    """Load observed BDI prices oldest-to-newest from the processed CSV."""
+    data_path = getattr(_forecast, "DATA_PATH", None)
+    if not data_path:
+        data_path = os.path.join(
+            _forecast.PROJECT_ROOT, "data", "processed", "bdi_clean.csv"
+        )
+    if not os.path.exists(data_path):
+        return None
+
+    try:
+        rows = []
+        with open(data_path, newline="", encoding="utf-8") as handle:
+            reader = csv.DictReader(handle)
+            for raw_row in reader:
+                row = {
+                    str(key).strip().lower(): value
+                    for key, value in raw_row.items()
+                    if key is not None
+                }
+                date_value = row.get("date")
+                bdi_value = row.get("bdi")
+                try:
+                    price = float(bdi_value)
+                except (TypeError, ValueError):
+                    continue
+                if date_value and math.isfinite(price) and price > 0:
+                    rows.append((str(date_value), price))
+    except (OSError, csv.Error):
+        return None
+
+    if not rows:
+        return None
+    rows.sort(key=lambda item: item[0])
+    return [price for _, price in rows]
 
 
 def _using_synthetic_data():
@@ -218,14 +256,21 @@ def recommend_voyage(
             )
 
     # Step 5: Multi-criteria risk assessment and composite score.
-    market_risk = compute_risk_flags(forecast_data)
+    historical_bdi = _load_historical_bdi()
+    market_risk = compute_risk_flags(
+        forecast_data, historical_bdi=historical_bdi
+    )
     forecast_start_date = (
         forecast_data[0]["ds"] if forecast_data else None
+    )
+    forecast_end_date = (
+        forecast_data[-1]["ds"] if forecast_data else None
     )
     seasonal_risk = compute_seasonal_risk(
         destination,
         forecast_start_date,
         horizon_days,
+        forecast_end_date=forecast_end_date,
     )
     fx_risk = compute_fx_risk()
     idle_risk = evaluate_idle_time_risk(
@@ -248,6 +293,13 @@ def recommend_voyage(
         "first_moderate_date": market_risk["first_moderate_date"],
         "volatility_trend": market_risk["volatility_trend"],
         "volatility_trend_slope": market_risk["volatility_trend_slope"],
+        "volatility_basis": market_risk["volatility_basis"],
+        "realized_volatility_30d_pct": market_risk[
+            "realized_volatility_30d_pct"
+        ],
+        "realized_annualized_volatility_pct": market_risk[
+            "realized_annualized_volatility_pct"
+        ],
         "recommendation": composite_risk["recommendation"],
         "market_recommendation": market_risk["recommendation"],
         "daily_volatility": market_risk["daily_volatility"],

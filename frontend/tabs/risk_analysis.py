@@ -56,6 +56,7 @@ def render_risk_analysis_tab(data):
     peak_info = risk_analysis.get("peak_volatility", {})
     peak_val = peak_info.get("value", 0.0)
     peak_dt = peak_info.get("date", "N/A")
+    realized_vol_30d = risk_analysis.get("realized_volatility_30d_pct")
     first_mod = (
         risk_analysis.get("first_moderate_date") or "None in window"
     )
@@ -138,6 +139,11 @@ def render_risk_analysis_tab(data):
         m_tier = crit_market.get("tier", "Low")
         m_score = crit_market.get("score", 25.0)
         m_weight_eff = crit_market.get("effective_weight", 0.40) * 100.0
+        realized_vol_str = (
+            f"30d Realized Vol: <strong>{realized_vol_30d:.2f}% std</strong><br>"
+            if realized_vol_30d is not None
+            else ""
+        )
         st.markdown(
             f"""
             <div class="metric-box">
@@ -148,9 +154,9 @@ def render_risk_analysis_tab(data):
                 <div class="metric-value" style="font-size: 1.35rem;">{m_score:.0f}<span style="font-size: 0.82rem; color: var(--text-color, #94A3B8); opacity: 0.8; font-weight: 500;">/100</span></div>
                 <div class="metric-subtext">
                     Weight: <strong>40%</strong> (Active: {m_weight_eff:.1f}%)<br>
-                    Peak Volatility: <strong>{peak_val:.1f}%</strong> ({peak_dt})<br>
+                    {realized_vol_str}Peak Volatility: <strong>{peak_val:.1f}%</strong> ({peak_dt})<br>
                     Flagged Days: <strong>{pct_flagged:.0f}%</strong> ({trend.upper()})<br>
-                    <span style="font-size: 0.70rem; color: var(--text-color, #94A3B8); opacity: 0.7;">Source: Baltic Dry Index (ARIMA)</span>
+                    <span style="font-size: 0.70rem; color: var(--text-color, #94A3B8); opacity: 0.7;">Source: Baltic Dry Index (Realized 30d Returns + ARIMA Forecast)</span>
                 </div>
             </div>
             """,
