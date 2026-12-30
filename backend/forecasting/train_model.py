@@ -1,9 +1,9 @@
 """
 Train forecasting model on cleaned BDI data.
 
-Uses the Stage 2 benchmark winner ARIMAModelAdapter by default. Prophet remains
-available as an explicit opt-in engine. Saves the trained model as a pickle
-file for serving.
+Uses ARIMAModelAdapter by default; see docs/STAGE2_BENCHMARK.md for ARIMA vs Naive trade-offs.
+Prophet remains available as an explicit opt-in engine. Saves the trained
+model as a pickle file for serving.
 """
 
 import os

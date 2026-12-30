@@ -133,7 +133,7 @@ def test_market_timing_flat_curve_has_no_timing_edge():
     assert result["verdict"] == "MONITOR"
     assert result["reason_code"] == "NO_TIMING_EDGE"
     assert result["label"] == "NO TIMING EDGE"
-    assert "no statistically meaningful rate edge" in result["reasoning"].lower()
+    assert "no material rate edge" in result["reasoning"].lower()
     assert "CHARTER NOW" not in result["verdict"]
 
 
