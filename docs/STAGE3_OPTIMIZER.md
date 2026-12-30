@@ -118,14 +118,17 @@ of fabricating figures. `cost_basis` is attached to results.
 
 ---
 
-## S3.3 Two-Stage Stochastic Risk-Averse Optimization
+## S3.3 Risk-Weighted Multi-Scenario Optimization
 
 Implemented in `backend/optimizer/scenarios.py`.
 
-The first-stage shipment counts and ending inventories are shared across three
-BDI scenarios (`p10`, `p50`, `p90`). Scenario values come from the period
-aggregation of the Stage 2 ARIMA forecast. Default scenario weights are
-`{"p10": 0.2, "p50": 0.6, "p90": 0.2}` and must sum to 1.
+The solver is a single-stage risk-weighted multi-period MILP. Shipment counts
+and ending inventories are shared across deterministic BDI bands (`p10`,
+`p50`, `p90`); there are no second-stage recourse variables. Period `t` models
+arrival/delivery periods (shipments selected in period `t` are delivered in
+period `t`). Scenario values come from the period aggregation of the Stage 2
+ARIMA forecast. Default scenario weights are `{"p10": 0.2, "p50": 0.6, "p90":
+0.2}` and must sum to 1.
 
 For each scenario `s`:
 
@@ -140,6 +143,10 @@ the tail-risk cost. The optimization objective is:
 ```text
 (1 - risk_aversion_p90) * E[cost] + risk_aversion_p90 * cost_p90
 ```
+
+Because voyage cost is linear in BDI, minimizing this weighted objective is
+equivalent to optimizing against a risk-weighted BDI rate, while the response
+still reports full p10/p50/p90 scenario costs.
 
 `compare_optimizer_vs_baseline(...)` solves the full optimizer (allowing
 lightening) and a rigid baseline (`allow_lightening=False`,
@@ -189,14 +196,15 @@ Response top-level keys:
 cost_basis
 inputs
 forecast_periods   # p10, p50, p90, period_date_ranges
-optimizer          # stochastic schedule, costs, inventory_trajectory
+optimizer          # risk-weighted schedule, costs, inventory_trajectory
 baseline           # rigid direct-only Panamax comparison plan
 comparison         # statuses, feasibility_unlocked, savings, demurrage delta
 ```
 
 Errors: Pydantic schema/range validation errors return HTTP 422; domain
-`ValueError`s return HTTP 400; a missing forecasting model returns HTTP 500 with
-detail `"Forecasting model not found. Run train_model.py first."`
+`ValueError`s return HTTP 400; a missing processed BDI dataset returns HTTP 500
+with detail `"Processed BDI dataset not found. Run data/clean.py to generate
+data/processed/bdi_clean.csv."` (a missing model artifact is auto-trained).
 
 ---
 

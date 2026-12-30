@@ -7,7 +7,7 @@
 
 ## 1. System Architecture Overview
 
-Margdarshak is a decoupled FastAPI + Streamlit decision-support application. The API orchestrates forecasting, vessel economics, rules, and procurement optimization through a shared service layer; the Streamlit UI is modular and calls the API/service boundary rather than duplicating domain logic.
+Margdarshak exposes two entrypoints over one shared Python service layer. The Streamlit dashboard (`frontend/streamlit_app.py` and its tabs) imports and calls `backend/service.py` directly in-process, while FastAPI (`backend/app.py`) exposes the same `backend/service.py` orchestration layer as a standalone REST API. Neither entrypoint duplicates forecasting, vessel economics, risk, or procurement optimizer logic.
 
 ```mermaid
 flowchart TB
@@ -20,9 +20,9 @@ flowchart TB
         Charts["Altair / Pydeck / SVG"]
     end
 
-    subgraph API["API & Orchestration (backend/app.py, service.py)"]
-        FastAPI["FastAPI + Pydantic"]
-        Service["backend.service shared orchestration"]
+    subgraph API["Entrypoints & Shared Orchestration (backend/app.py, service.py)"]
+        FastAPI["FastAPI REST API + Pydantic (standalone)"]
+        Service["backend.service shared orchestration (in-process)"]
     end
 
     subgraph Forecast["Forecasting (backend/forecasting/)"]
@@ -42,7 +42,7 @@ flowchart TB
     subgraph Optimizer["Stage 3 Optimizer (backend/optimizer/)"]
         Voyage["Direct + two-port lightening costs"]
         MILP["OR-Tools CBC deterministic MILP"]
-        Scenarios["Two-stage p10/p50/p90 risk-averse plan"]
+        Scenarios["Single-stage risk-weighted multi-period MILP (p10/p50/p90 bands)"]
     end
 
     subgraph Data["Data & Reference (data/)"]
@@ -51,10 +51,10 @@ flowchart TB
         Artifacts["Gitignored model artifacts"]
     end
 
-    T1 --> FastAPI
-    T2 --> FastAPI
-    T3 --> FastAPI
-    T4 --> FastAPI
+    T1 --> Service
+    T2 --> Service
+    T3 --> Service
+    T4 --> Service
     FastAPI --> Service
     Service --> Forecast
     Service --> Logistics
@@ -66,7 +66,6 @@ flowchart TB
     Logistics --> Refs
     Optimizer --> Refs
     Optimizer --> Forecast
-    FastAPI --> UI
 ```
 
 ---
@@ -91,7 +90,7 @@ Version ranges are declared in `requirements.txt` rather than duplicated here. T
 | **Optional forecasting** | Prophet / CmdStanPy | `requirements-optional.txt` | Opt-in `--engine prophet` only; not installed for the default stack or CI. |
 | **Numerical/data** | NumPy, Pandas, SciPy | Backend, rules, data pipeline | Time-series preparation, numerical calculations, aggregation. |
 | **Optimization** | OR-Tools (CBC) | `backend/optimizer/milp_solver.py` | Deterministic mixed-integer linear procurement optimization. |
-| **Routing (dev only)** | `searoute` | `requirements-dev.txt`, `data/generate_routes.py` | Generates maritime sea-lane distances cached in `routes.json`; not a runtime dependency. |
+| **Routing (dev only)** | `searoute` | `requirements-dev.txt`, `scripts/generate_routes.py` | Generates maritime sea-lane distances cached in `routes.json`; not a runtime dependency. |
 | **Persistence** | Pickle + JSON | `artifacts/`, `data/reference/` | Model artifact/metadata and static reference data; no database. |
 | **CI** | GitHub Actions | `.github/workflows/ci.yml` | Python 3.11/3.12 tests, forecast validation, static hygiene checks. |
 
@@ -137,11 +136,11 @@ Exact ARIMA vs. Naive persistence results:
 `data/refresh_bdi.py` updates the processed BDI series through either:
 
 ```bash
-python data/refresh_bdi.py --from-csv /path/to/bdi.csv
-python data/refresh_bdi.py --fetch
+python -m data.refresh_bdi --from-csv /path/to/bdi.csv
+python -m data.refresh_bdi --fetch
 ```
 
-The refresh path normalizes dates, merges and deduplicates observations, writes the processed series, and retrains the default model. `get_data_freshness()` computes the observation age; data older than **7 days** is marked stale. The UI/forecast path surfaces a staleness warning, and stale or expired forecast windows produce a `STALE_DATA` timing outcome.
+`--fetch` supports `--api-key` / `STOOQ_API_KEY`; if Stooq blocks keyless requests, supply a key or fall back to a manually downloaded CSV with `--from-csv`. The refresh path normalizes dates, merges and deduplicates observations, writes the processed series, and retrains the default model. `get_data_freshness()` computes the observation age; data older than **7 days** is marked stale. The UI/forecast path surfaces a staleness warning, and stale or expired forecast windows produce a `STALE_DATA` timing outcome.
 
 ---
 
@@ -151,7 +150,7 @@ The refresh path normalizes dates, merges and deduplicates observations, writes 
 
 - Route distances are precomputed with the `searoute` library and cached in `data/reference/routes.json`.
 - Runtime recommendation logic reads cached sea-lane distances; it does **not** use raw Haversine great-circle distances or an ad hoc impedance multiplier.
-- `data/generate_routes.py` is the development-time regeneration path. `searoute` is allowed only in `requirements-dev.txt`.
+- `scripts/generate_routes.py` is the development-time regeneration path. `searoute` is allowed only in `requirements-dev.txt`.
 - Sea transit days use:
 
 ```text
@@ -186,9 +185,9 @@ Units are explicit in field names and interfaces (`_nm`, `_m`, `_t`, `_kn`, `_us
 Composite = 0.40 * Market + 0.30 * Seasonal + 0.20 * FX + 0.10 * Idle
 ```
 
-- **Market volatility (40%):** forward forecast interval width relative to expected rate, with tiered spread thresholds and trend slope.
-- **Seasonal/cyclone (30%):** IMD/RSMC Bay of Bengal landfall climatology mapped to East Coast states; historical climatology, not live weather radar.
-- **FX USD/INR (20%):** live Frankfurter API rates and trailing 30-day volatility of daily percentage changes. On network failure it reports `data_unavailable` and proportionally reallocates the weight; no synthetic FX data is fabricated.
+- **Market volatility (40%):** overall regime verdict uses the trailing 30-trading-day realized standard deviation of BDI daily returns (`<2.0%` Low, `2.0–<3.5%` Moderate, `3.5–<5.0%` High, `>=5.0%` Severe), so the verdict reflects actual market volatility instead of growing monotonically with forecast horizon. ARIMA 80% prediction-interval spreads remain tracked per day (band-width tiers, trend slope, first Moderate+ date) and are used as a fallback when realized history is insufficient.
+- **Seasonal/cyclone (30%):** IMD/RSMC Bay of Bengal landfall climatology mapped to East Coast states, checked against the full calendar span from forecast start through `forecast_end_date` (accounting for trading-day horizons); historical climatology, not live weather radar.
+- **FX USD/INR (20%):** live Frankfurter API rates with a 1-hour in-memory TTL cache, using trailing 30 observed trading-day daily percentage returns (no weekend forward-fill). On network failure it reports `data_unavailable` and proportionally reallocates the weight; no synthetic FX data is fabricated.
 - **Fleet utilization/idle time (10%):** cargo utilization versus vessel DWT and market momentum, with spot/COA guidance.
 - **Composite tiers:** Low `<40`, Moderate `40–<65`, High `65–<85`, Severe `≥85`; component tiers map Low/Moderate/High/Severe to 25/50/75/100 with half-step sub-tiers.
 
@@ -197,7 +196,7 @@ Composite = 0.40 * Market + 0.30 * Seasonal + 0.20 * FX + 0.10 * Idle
 The timing engine evaluates rolling entry windows across the forecast horizon but gates output on data validity and statistical edge:
 
 - **`STALE_DATA`:** data older than 7 days or a forecast window already in the past; directs the user to refresh instead of presenting historical advice.
-- **`NO_TIMING_EDGE`:** forecast curve lacks a statistically meaningful rate advantage; no forced charter-now recommendation.
+- **`NO_TIMING_EDGE`:** forecast curve lacks a material rate advantage; no forced charter-now recommendation.
 - **`CHARTER NOW`:** near-term entry is preferable, e.g., rising forecast rates.
 - **`WAIT FOR WINDOW`:** a later window offers a meaningful expected cost advantage, e.g., falling rates.
 
@@ -230,13 +229,15 @@ The voyage model (`backend/optimizer/voyage_model.py`) covers:
 - Inventory balance links prior inventory, shipments, demand, and initial inventory; holding cost applies to period-ending inventory; shipment options carry their voyage cost.
 - Solved statuses are `OPTIMAL`/`FEASIBLE`. Unsolved results keep the schema but return null costs and empty schedules rather than fabricated figures.
 
-### 6.3 Two-stage stochastic risk-averse optimization
+### 6.3 Single-stage risk-weighted multi-period MILP
 
-`backend/optimizer/scenarios.py` uses the Stage 2 ARIMA 80% interval as period-aggregated BDI scenarios: `yhat_lower → p10`, `yhat → p50`, `yhat_upper → p90` (default 20 trading days per period). First-stage shipment counts and ending inventories are shared across scenarios. With default weights `p10=0.2`, `p50=0.6`, `p90=0.2`, the objective is:
+`backend/optimizer/scenarios.py` solves a **single-stage risk-weighted multi-period MILP** across deterministic p10/p50/p90 BDI bands derived from the Stage 2 ARIMA 80% interval: `yhat_lower → p10`, `yhat → p50`, `yhat_upper → p90` (default 20 trading days per period). Shipment counts and ending inventories are shared across the three BDI bands; there are no second-stage recourse variables. Period `t` currently models arrival/delivery periods. With default weights `p10=0.2`, `p50=0.6`, `p90=0.2`, the objective is:
 
 ```text
 (1 - risk_aversion_p90) * E[cost] + risk_aversion_p90 * cost_p90
 ```
+
+Because voyage cost is linear in BDI, minimizing this weighted objective is equivalent to optimizing against a risk-weighted BDI rate, while the result still reports full p10/p50/p90 scenario costs.
 
 `compare_optimizer_vs_baseline(...)` compares the full lightening-enabled plan against a rigid direct-only Panamax baseline. It reports statuses, `feasibility_unlocked` when only the optimizer solves, expected/p90 savings only when both solve, and demurrage delta; unavailable metrics are null/`N/A`.
 
@@ -272,14 +273,15 @@ margdarshak/
 │   └── optimizer/
 │       ├── voyage_model.py          # Direct + two-port lightening costs
 │       ├── milp_solver.py           # Deterministic CBC MILP
-│       └── scenarios.py             # Stochastic p10/p50/p90 plan comparison
+│       └── scenarios.py             # Single-stage risk-weighted p10/p50/p90 comparison
 ├── data/
 │   ├── clean.py                     # BDI cleaning/resampling
 │   ├── refresh_bdi.py               # --from-csv / --fetch refresh + retrain
-│   ├── generate_routes.py           # Dev-only searoute cache generation
 │   ├── processed/bdi_clean.csv      # Processed daily BDI series
 │   └── reference/                   # ports, origin_ports, vessel_specs, routes,
 │                                    # cyclone_risk, optimizer_assumptions
+├── scripts/
+│   └── generate_routes.py           # Dev-only searoute cache generation
 ├── frontend/
 │   ├── streamlit_app.py             # App shell and sidebar
 │   ├── styles.py                    # Custom CSS
