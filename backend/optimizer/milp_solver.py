@@ -46,6 +46,56 @@ def _validate_positive_number(value, name):
     return float(value)
 
 
+def _validate_bool(value, name):
+    if not isinstance(value, bool):
+        raise ValueError(f"{name} must be a boolean")
+    return value
+
+
+def _validate_positive_int(value, name):
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
+def _validate_in_transit_arrivals(in_transit_arrivals_t, period_count):
+    if in_transit_arrivals_t is None:
+        return [0.0] * period_count
+    if isinstance(in_transit_arrivals_t, (str, bytes)):
+        raise ValueError("in_transit_arrivals_t must be a numeric sequence")
+    try:
+        items = list(in_transit_arrivals_t)
+    except TypeError as exc:
+        raise ValueError(
+            "in_transit_arrivals_t must be a numeric sequence"
+        ) from exc
+    if len(items) != period_count:
+        raise ValueError(
+            "in_transit_arrivals_t must match the length of period_demand_t"
+        )
+    return [
+        _validate_nonnegative_number(
+            item, f"in_transit_arrivals_t[{index}]"
+        )
+        for index, item in enumerate(items)
+    ]
+
+
+def _period_calendar_days(trading_days_per_period):
+    return trading_days_per_period * 7.0 / 5.0
+
+
+def _compute_lead_periods(
+    total_days_by_option, enforce_lead_time, period_calendar_days
+):
+    if not enforce_lead_time:
+        return [0] * len(total_days_by_option)
+    return [
+        max(1, int(math.ceil(total_days / period_calendar_days)))
+        for total_days in total_days_by_option
+    ]
+
+
 def _validate_name_sequence(values, name):
     if isinstance(values, (str, bytes)) or values is None:
         raise ValueError(f"{name} must be a non-empty sequence of strings")
@@ -260,7 +310,12 @@ def _status_name(status_code):
     return "UNKNOWN"
 
 
-def _empty_result(status, solver_stats):
+def _empty_result(
+    status,
+    solver_stats,
+    enforce_lead_time=False,
+    total_in_transit_t=0.0,
+):
     return {
         "status": status,
         "cost_basis": COST_BASIS,
@@ -268,7 +323,9 @@ def _empty_result(status, solver_stats):
         "freight_cost_usd": None,
         "holding_cost_usd": None,
         "total_delivered_t": None,
+        "total_in_transit_t": float(total_in_transit_t),
         "blended_usd_per_t": None,
+        "enforce_lead_time": bool(enforce_lead_time),
         "schedule": [],
         "inventory_trajectory": [],
         "solver_stats": solver_stats,
@@ -317,6 +374,17 @@ def _evaluate_option_costs(options, period_bdi, assumptions):
     return costs
 
 
+def _evaluate_option_total_days(options, assumptions):
+    # Voyage total_days is BDI-independent; evaluate feasibility/cost fields
+    # once per option at a fixed BDI to extract transit time.
+    return [
+        float(
+            evaluate_option_voyage(option, 0.0, assumptions)["total_days"]
+        )
+        for option in options
+    ]
+
+
 def solve_procurement_milp(
     origin_ports,
     dest_port,
@@ -331,6 +399,9 @@ def solve_procurement_milp(
     vessel_classes=None,
     assumptions=None,
     time_limit_seconds=10.0,
+    enforce_lead_time=False,
+    trading_days_per_period=20,
+    in_transit_arrivals_t=None,
 ):
     """Solve deterministic multi-period procurement with CBC.
 
@@ -347,6 +418,15 @@ def solve_procurement_milp(
         raise ValueError(
             "period_demand_t and period_bdi must have the same length"
         )
+    enforce_lead_time = _validate_bool(
+        enforce_lead_time, "enforce_lead_time"
+    )
+    trading_days_per_period = _validate_positive_int(
+        trading_days_per_period, "trading_days_per_period"
+    )
+    in_transit_arrivals = _validate_in_transit_arrivals(
+        in_transit_arrivals_t, len(demand_t)
+    )
     initial_inventory_t = _validate_nonnegative_number(
         initial_inventory_t, "initial_inventory_t"
     )
@@ -392,6 +472,14 @@ def solve_procurement_milp(
         vessel_classes=vessel_classes,
     )
     costs = _evaluate_option_costs(options, bdi_points, assumptions)
+    total_days_by_option = _evaluate_option_total_days(
+        options, assumptions
+    )
+    lead_periods = _compute_lead_periods(
+        total_days_by_option,
+        enforce_lead_time,
+        _period_calendar_days(trading_days_per_period),
+    )
 
     period_count = len(demand_t)
     solver = pywraplp.Solver.CreateSolver("CBC")
@@ -418,24 +506,36 @@ def solve_procurement_milp(
     shipment_vars = {}
     for k in range(len(options)):
         for t in range(period_count):
+            upper_bound = (
+                float(max_shipments_per_period)
+                if t + lead_periods[k] < period_count
+                else 0.0
+            )
             shipment_var = solver.IntVar(
                 0.0,
-                float(max_shipments_per_period),
+                upper_bound,
                 f"shipments_{k}_{t}",
             )
             shipment_vars[(k, t)] = shipment_var
             objective.SetCoefficient(shipment_var, costs[k][t])
 
     for t in range(period_count):
-        rhs = (initial_inventory_t if t == 0 else 0.0) - demand_t[t]
+        rhs = (
+            (initial_inventory_t if t == 0 else 0.0)
+            + in_transit_arrivals[t]
+            - demand_t[t]
+        )
         balance = solver.Constraint(rhs, rhs)
         balance.SetCoefficient(inventory_vars[t], 1.0)
         if t > 0:
             balance.SetCoefficient(inventory_vars[t - 1], -1.0)
         for k, option in enumerate(options):
-            balance.SetCoefficient(
-                shipment_vars[(k, t)], -float(option["cargo_t"])
-            )
+            charter_period = t - lead_periods[k]
+            if 0 <= charter_period < period_count:
+                balance.SetCoefficient(
+                    shipment_vars[(k, charter_period)],
+                    -float(option["cargo_t"]),
+                )
 
     if options:
         for t in range(period_count):
@@ -458,7 +558,12 @@ def solve_procurement_milp(
     status = _status_name(status_code)
 
     if status not in SOLVED_STATUSES:
-        return _empty_result(status, solver_stats)
+        return _empty_result(
+            status,
+            solver_stats,
+            enforce_lead_time=enforce_lead_time,
+            total_in_transit_t=float(sum(in_transit_arrivals)),
+        )
 
     counts = {}
     for k in range(len(options)):
@@ -476,17 +581,28 @@ def solve_procurement_milp(
             counts[(k, t)] = rounded
 
     schedule = []
-    delivered_by_period = [0.0] * period_count
+    scheduled_arrivals_by_period = [0.0] * period_count
     freight_cost_usd = 0.0
     for t in range(period_count):
         for k, option in enumerate(options):
             count = counts[(k, t)]
             if count == 0:
                 continue
+            arrival_period = t + lead_periods[k]
+            if arrival_period >= period_count:
+                raise RuntimeError(
+                    "MILP scheduled a voyage arriving past the planning horizon"
+                )
             voyage_cost_usd = costs[k][t]
             line_cost_usd = voyage_cost_usd * count
             row = {
                 "period": t,
+                "charter_period": t,
+                "arrival_period": arrival_period,
+                "lead_periods": lead_periods[k],
+                "voyage_total_days": round(
+                    total_days_by_option[k], 2
+                ),
                 "origin": option["origin_port"],
                 "dest": option["dest_port"],
                 "vessel_class": option["vessel_class"],
@@ -501,15 +617,22 @@ def solve_procurement_milp(
             if option["voyage_type"] == "two_port_lightening":
                 row["primary_deep_port"] = option["primary_deep_port"]
             schedule.append(row)
-            delivered_by_period[t] += count * float(option["cargo_t"])
+            scheduled_arrivals_by_period[arrival_period] += (
+                count * float(option["cargo_t"])
+            )
             freight_cost_usd += line_cost_usd
 
     inventory_trajectory = []
     holding_cost_usd = 0.0
     previous_inventory_t = initial_inventory_t
     for t in range(period_count):
+        scheduled_arrivals_t = scheduled_arrivals_by_period[t]
+        in_transit_arrivals_t_value = in_transit_arrivals[t]
+        delivered_t = (
+            scheduled_arrivals_t + in_transit_arrivals_t_value
+        )
         ending_inventory_t = (
-            previous_inventory_t + delivered_by_period[t] - demand_t[t]
+            previous_inventory_t + delivered_t - demand_t[t]
         )
         solver_inventory_t = inventory_vars[t].solution_value()
         if abs(solver_inventory_t - ending_inventory_t) > 1e-4 * max(
@@ -529,14 +652,18 @@ def solve_procurement_milp(
             {
                 "period": t,
                 "demand_t": float(demand_t[t]),
-                "delivered_t": float(delivered_by_period[t]),
+                "scheduled_arrivals_t": float(scheduled_arrivals_t),
+                "in_transit_arrivals_t": float(
+                    in_transit_arrivals_t_value
+                ),
+                "delivered_t": float(delivered_t),
                 "ending_inventory_t": float(ending_inventory_t),
             }
         )
         holding_cost_usd += holding_cost * ending_inventory_t
         previous_inventory_t = ending_inventory_t
 
-    total_delivered_t = float(sum(delivered_by_period))
+    total_delivered_t = float(sum(scheduled_arrivals_by_period))
     total_cost_usd = float(freight_cost_usd + holding_cost_usd)
     solver_objective = solver.Objective().Value()
     if abs(solver_objective - total_cost_usd) > 1e-4 * max(
@@ -556,7 +683,9 @@ def solve_procurement_milp(
         "freight_cost_usd": float(freight_cost_usd),
         "holding_cost_usd": float(holding_cost_usd),
         "total_delivered_t": total_delivered_t,
+        "total_in_transit_t": float(sum(in_transit_arrivals)),
         "blended_usd_per_t": blended_usd_per_t,
+        "enforce_lead_time": bool(enforce_lead_time),
         "schedule": schedule,
         "inventory_trajectory": inventory_trajectory,
         "solver_stats": solver_stats,
