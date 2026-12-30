@@ -13,10 +13,16 @@ from ortools.linear_solver import pywraplp
 from backend.optimizer.milp_solver import (
     MS_PER_SECOND,
     SOLVED_STATUSES,
+    _compute_lead_periods,
+    _evaluate_option_total_days,
+    _period_calendar_days,
     _status_name,
     _validate_assumptions,
+    _validate_bool,
+    _validate_in_transit_arrivals,
     _validate_name_sequence,
     _validate_nonnegative_number,
+    _validate_positive_int,
     _validate_positive_number,
     _validate_series,
     evaluate_option_voyage,
@@ -28,12 +34,6 @@ SCENARIO_NAMES = ("p10", "p50", "p90")
 DEFAULT_SCENARIO_WEIGHTS = {"p10": 0.2, "p50": 0.6, "p90": 0.2}
 WEIGHT_SUM_TOLERANCE = 1e-9
 FORECAST_REQUIRED_KEYS = ("ds", "yhat", "yhat_lower", "yhat_upper")
-
-
-def _validate_positive_int(value, name):
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive integer")
-    return value
 
 
 def _validate_risk_aversion_p90(value):
@@ -252,7 +252,12 @@ def _empty_scenario_cost():
 
 
 def _empty_stochastic_result(
-    status, scenario_weights, risk_aversion_p90, solver_stats
+    status,
+    scenario_weights,
+    risk_aversion_p90,
+    solver_stats,
+    enforce_lead_time=False,
+    total_in_transit_t=0.0,
 ):
     return {
         "status": status,
@@ -265,7 +270,9 @@ def _empty_stochastic_result(
         "holding_cost_usd": None,
         "expected_demurrage_cost_usd": None,
         "total_delivered_t": None,
+        "total_in_transit_t": float(total_in_transit_t),
         "expected_blended_usd_per_t": None,
+        "enforce_lead_time": bool(enforce_lead_time),
         "scenario_costs": {
             name: _empty_scenario_cost() for name in SCENARIO_NAMES
         },
@@ -291,6 +298,9 @@ def solve_stochastic_procurement_milp(
     vessel_classes=None,
     assumptions=None,
     time_limit_seconds=10.0,
+    enforce_lead_time=False,
+    trading_days_per_period=20,
+    in_transit_arrivals_t=None,
 ):
     """Solve a single-stage risk-weighted multi-period procurement MILP with CBC.
 
@@ -309,6 +319,15 @@ def solve_stochastic_procurement_milp(
     demand_t = _validate_series(period_demand_t, "period_demand_t")
     scenarios_bdi = _validate_period_bdi_scenarios(
         period_bdi_scenarios, len(demand_t)
+    )
+    enforce_lead_time = _validate_bool(
+        enforce_lead_time, "enforce_lead_time"
+    )
+    trading_days_per_period = _validate_positive_int(
+        trading_days_per_period, "trading_days_per_period"
+    )
+    in_transit_arrivals = _validate_in_transit_arrivals(
+        in_transit_arrivals_t, len(demand_t)
     )
     initial_inventory_t = _validate_nonnegative_number(
         initial_inventory_t, "initial_inventory_t"
@@ -357,6 +376,14 @@ def solve_stochastic_procurement_milp(
     scenario_costs_matrix, scenario_demurrage_matrix = (
         _evaluate_scenario_option_costs(options, scenarios_bdi, assumptions)
     )
+    total_days_by_option = _evaluate_option_total_days(
+        options, assumptions
+    )
+    lead_periods = _compute_lead_periods(
+        total_days_by_option,
+        enforce_lead_time,
+        _period_calendar_days(trading_days_per_period),
+    )
 
     period_count = len(demand_t)
     solver = pywraplp.Solver.CreateSolver("CBC")
@@ -385,9 +412,14 @@ def solve_stochastic_procurement_milp(
     shipment_vars = {}
     for k in range(len(options)):
         for t in range(period_count):
+            upper_bound = (
+                float(max_shipments_per_period)
+                if t + lead_periods[k] < period_count
+                else 0.0
+            )
             shipment_var = solver.IntVar(
                 0.0,
-                float(max_shipments_per_period),
+                upper_bound,
                 f"shipments_{k}_{t}",
             )
             shipment_vars[(k, t)] = shipment_var
@@ -405,15 +437,22 @@ def solve_stochastic_procurement_milp(
             objective.SetCoefficient(shipment_var, objective_coefficient)
 
     for t in range(period_count):
-        rhs = (initial_inventory_t if t == 0 else 0.0) - demand_t[t]
+        rhs = (
+            (initial_inventory_t if t == 0 else 0.0)
+            + in_transit_arrivals[t]
+            - demand_t[t]
+        )
         balance = solver.Constraint(rhs, rhs)
         balance.SetCoefficient(inventory_vars[t], 1.0)
         if t > 0:
             balance.SetCoefficient(inventory_vars[t - 1], -1.0)
         for k, option in enumerate(options):
-            balance.SetCoefficient(
-                shipment_vars[(k, t)], -float(option["cargo_t"])
-            )
+            charter_period = t - lead_periods[k]
+            if 0 <= charter_period < period_count:
+                balance.SetCoefficient(
+                    shipment_vars[(k, charter_period)],
+                    -float(option["cargo_t"]),
+                )
 
     if options:
         for t in range(period_count):
@@ -437,7 +476,12 @@ def solve_stochastic_procurement_milp(
 
     if status not in SOLVED_STATUSES:
         return _empty_stochastic_result(
-            status, weights, risk_aversion_p90, solver_stats
+            status,
+            weights,
+            risk_aversion_p90,
+            solver_stats,
+            enforce_lead_time=enforce_lead_time,
+            total_in_transit_t=float(sum(in_transit_arrivals)),
         )
 
     counts = {}
@@ -456,7 +500,7 @@ def solve_stochastic_procurement_milp(
             counts[(k, t)] = rounded
 
     schedule = []
-    delivered_by_period = [0.0] * period_count
+    scheduled_arrivals_by_period = [0.0] * period_count
     scenario_freight = {name: 0.0 for name in SCENARIO_NAMES}
     scenario_demurrage = {name: 0.0 for name in SCENARIO_NAMES}
     for t in range(period_count):
@@ -464,6 +508,11 @@ def solve_stochastic_procurement_milp(
             count = counts[(k, t)]
             if count == 0:
                 continue
+            arrival_period = t + lead_periods[k]
+            if arrival_period >= period_count:
+                raise RuntimeError(
+                    "MILP scheduled a voyage arriving past the planning horizon"
+                )
             voyage_costs_by_scenario = {
                 name: float(scenario_costs_matrix[name][k][t])
                 for name in SCENARIO_NAMES
@@ -481,6 +530,12 @@ def solve_stochastic_procurement_milp(
             expected_line_cost = expected_voyage_cost * count
             row = {
                 "period": t,
+                "charter_period": t,
+                "arrival_period": arrival_period,
+                "lead_periods": lead_periods[k],
+                "voyage_total_days": round(
+                    total_days_by_option[k], 2
+                ),
                 "origin": option["origin_port"],
                 "dest": option["dest_port"],
                 "vessel_class": option["vessel_class"],
@@ -514,7 +569,9 @@ def solve_stochastic_procurement_milp(
             if option["voyage_type"] == "two_port_lightening":
                 row["primary_deep_port"] = option["primary_deep_port"]
             schedule.append(row)
-            delivered_by_period[t] += count * float(option["cargo_t"])
+            scheduled_arrivals_by_period[arrival_period] += (
+                count * float(option["cargo_t"])
+            )
             for name in SCENARIO_NAMES:
                 scenario_freight[name] += (
                     voyage_costs_by_scenario[name] * count
@@ -527,8 +584,13 @@ def solve_stochastic_procurement_milp(
     holding_cost_usd = 0.0
     previous_inventory_t = initial_inventory_t
     for t in range(period_count):
+        scheduled_arrivals_t = scheduled_arrivals_by_period[t]
+        in_transit_arrivals_t_value = in_transit_arrivals[t]
+        delivered_t = (
+            scheduled_arrivals_t + in_transit_arrivals_t_value
+        )
         ending_inventory_t = (
-            previous_inventory_t + delivered_by_period[t] - demand_t[t]
+            previous_inventory_t + delivered_t - demand_t[t]
         )
         solver_inventory_t = inventory_vars[t].solution_value()
         if abs(solver_inventory_t - ending_inventory_t) > 1e-4 * max(
@@ -548,14 +610,18 @@ def solve_stochastic_procurement_milp(
             {
                 "period": t,
                 "demand_t": float(demand_t[t]),
-                "delivered_t": float(delivered_by_period[t]),
+                "scheduled_arrivals_t": float(scheduled_arrivals_t),
+                "in_transit_arrivals_t": float(
+                    in_transit_arrivals_t_value
+                ),
+                "delivered_t": float(delivered_t),
                 "ending_inventory_t": float(ending_inventory_t),
             }
         )
         holding_cost_usd += holding_cost * ending_inventory_t
         previous_inventory_t = ending_inventory_t
 
-    total_delivered_t = float(sum(delivered_by_period))
+    total_delivered_t = float(sum(scheduled_arrivals_by_period))
     scenario_costs = {}
     for name in SCENARIO_NAMES:
         total_scenario_cost = (
@@ -622,7 +688,9 @@ def solve_stochastic_procurement_milp(
         "holding_cost_usd": float(holding_cost_usd),
         "expected_demurrage_cost_usd": float(expected_demurrage_cost_usd),
         "total_delivered_t": total_delivered_t,
+        "total_in_transit_t": float(sum(in_transit_arrivals)),
         "expected_blended_usd_per_t": expected_blended_usd_per_t,
+        "enforce_lead_time": bool(enforce_lead_time),
         "scenario_costs": scenario_costs,
         "schedule": schedule,
         "inventory_trajectory": inventory_trajectory,
@@ -652,6 +720,9 @@ def compare_optimizer_vs_baseline(
     vessel_classes=None,
     assumptions=None,
     time_limit_seconds=10.0,
+    enforce_lead_time=False,
+    trading_days_per_period=20,
+    in_transit_arrivals_t=None,
 ):
     """Compare full optimizer against a rigid direct-only Panamax baseline.
 
@@ -663,6 +734,13 @@ def compare_optimizer_vs_baseline(
     baseline_classes = _validate_name_sequence(
         baseline_vessel_classes, "baseline_vessel_classes"
     )
+    if in_transit_arrivals_t is not None and not isinstance(
+        in_transit_arrivals_t, (str, bytes)
+    ):
+        try:
+            in_transit_arrivals_t = list(in_transit_arrivals_t)
+        except TypeError:
+            pass
     shared_kwargs = {
         "origin_ports": origin_ports,
         "dest_port": dest_port,
@@ -679,6 +757,9 @@ def compare_optimizer_vs_baseline(
         "max_shipments_per_period": max_shipments_per_period,
         "assumptions": assumptions,
         "time_limit_seconds": time_limit_seconds,
+        "enforce_lead_time": enforce_lead_time,
+        "trading_days_per_period": trading_days_per_period,
+        "in_transit_arrivals_t": in_transit_arrivals_t,
     }
     optimizer_result = solve_stochastic_procurement_milp(
         **shared_kwargs,

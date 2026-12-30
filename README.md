@@ -157,7 +157,8 @@ direct-only Panamax baseline. The JSON request requires `origin_ports`, `dest_po
 `period_demand_t`, `initial_inventory_t`, `safety_stock_t`, and
 `max_inventory_t`; optional controls include `risk_aversion_p90`,
 `max_shipments_per_period`, `allow_lightening`, `vessel_classes`,
-`baseline_vessel_classes`, and `time_limit_seconds`. The response contains
+`baseline_vessel_classes`, `time_limit_seconds`, `enforce_lead_time`, and
+`in_transit_arrivals_t`. The response contains
 `forecast_periods`, `optimizer`, `baseline`, `comparison`, and
 `cost_basis: "scenario_assumptions_unverified"`. Pydantic schema/range
 validation errors return HTTP 422, domain `ValueError`s return HTTP 400, and a
@@ -236,8 +237,20 @@ scenario_assumptions_unverified`), paired with the Stage 2 ARIMA 80% BDI bands
 (`p10` / `p50` / `p90`). The solver is a **single-stage risk-weighted
 multi-period MILP** evaluated across deterministic p10/p50/p90 BDI bands — there
 are no second-stage recourse variables. Shipment counts and ending inventories
-are shared across the three bands, and period `t` currently models
-arrival/delivery periods. It minimizes
+are shared across the three bands, and the default mode (`enforce_lead_time=False`) models
+arrival/delivery periods so shipments selected in period `t` arrive in period
+`t`, preserving backward-compatible benchmarking. With
+`enforce_lead_time=True`, charter-to-arrival transit lag is modeled per voyage
+option as
+`lead_periods = max(1, ceil(total_days / (trading_days_per_period * 7 / 5)))`,
+where `trading_days_per_period * 7 / 5` converts trading days to calendar days
+(28 calendar days at the default 20 trading days/period). This produces a
+1-period lag for Asia/Australia/Mozambique routes and a 2-period lag for the US
+East Coast. Optional `in_transit_arrivals_t` supplies pre-chartered cargo
+already at sea arriving in each period (tonnes, same length as
+`period_demand_t`, non-negative finite values); Period 0 requires existing stock
+or in-transit cargo because new charters cannot arrive before their lead time.
+The optimizer minimizes
 `(1 - risk_aversion_p90) * E[cost] + risk_aversion_p90 * cost_p90`. The
 Streamlit **Tab 4: Procurement Optimizer** exposes the same flow through
 `backend.service.optimize_procurement_schedule(...)`.

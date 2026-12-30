@@ -231,7 +231,7 @@ The voyage model (`backend/optimizer/voyage_model.py`) covers:
 
 ### 6.3 Single-stage risk-weighted multi-period MILP
 
-`backend/optimizer/scenarios.py` solves a **single-stage risk-weighted multi-period MILP** across deterministic p10/p50/p90 BDI bands derived from the Stage 2 ARIMA 80% interval: `yhat_lower → p10`, `yhat → p50`, `yhat_upper → p90` (default 20 trading days per period). Shipment counts and ending inventories are shared across the three BDI bands; there are no second-stage recourse variables. Period `t` currently models arrival/delivery periods. With default weights `p10=0.2`, `p50=0.6`, `p90=0.2`, the objective is:
+`backend/optimizer/scenarios.py` solves a **single-stage risk-weighted multi-period MILP** across deterministic p10/p50/p90 BDI bands derived from the Stage 2 ARIMA 80% interval: `yhat_lower → p10`, `yhat → p50`, `yhat_upper → p90` (default 20 trading days per period). Shipment counts and ending inventories are shared across the three BDI bands; there are no second-stage recourse variables. The default `enforce_lead_time=False` mode models arrival/delivery periods (shipments selected in period `t` arrive in period `t`) for backward-compatible benchmarking. With `enforce_lead_time=True`, each voyage option has transit lag `lead_periods = max(1, ceil(total_days / (trading_days_per_period * 7 / 5)))` (28 calendar days at the default 20 trading days/period), producing a 1-period lag for Asia/Australia/Mozambique routes and a 2-period lag for the US East Coast. Optional `in_transit_arrivals_t` (tonnes, non-negative finite, same length as `period_demand_t`, default zeros) models pre-chartered cargo already at sea arriving in each period; Period 0 demand must be covered by initial inventory plus in-transit cargo. With default weights `p10=0.2`, `p50=0.6`, `p90=0.2`, the objective is:
 
 ```text
 (1 - risk_aversion_p90) * E[cost] + risk_aversion_p90 * cost_p90
@@ -250,9 +250,9 @@ The CLI `python -m backend.optimizer.scenarios` reproduces:
 
 ### 6.5 API and UI integration
 
-- `POST /api/optimize` accepts validated inputs, derives p10/p50/p90 periods from the ARIMA forecast, and returns `cost_basis`, `inputs`, `forecast_periods`, `optimizer`, `baseline`, and `comparison`.
-- Validation errors return HTTP 422; domain `ValueError`s return HTTP 400; missing processed BDI data yields HTTP 500. Missing model artifacts are auto-trained.
-- Streamlit **Tab 4** calls `backend.service.optimize_procurement_schedule(...)`; the frontend does not import optimizer internals directly.
+- `POST /api/optimize` accepts validated inputs including optional `enforce_lead_time` (default `False`) and `in_transit_arrivals_t` (default `None`, echoed in `inputs` as `[0.0] * len(period_demand_t)`), derives p10/p50/p90 periods from the ARIMA forecast, and returns `cost_basis`, `inputs`, `forecast_periods`, `optimizer`, `baseline`, and `comparison`.
+- Validation errors return HTTP 422 (including negative, non-finite, or length-mismatched `in_transit_arrivals_t`); domain `ValueError`s return HTTP 400; missing processed BDI data yields HTTP 500. Missing model artifacts are auto-trained.
+- Streamlit **Tab 4** calls `backend.service.optimize_procurement_schedule(...)`; the frontend does not import optimizer internals directly. Tab 4 exposes the lead-time checkbox, per-period in-transit cargo inputs, charter/arrival/lead/voyage-days schedule columns, in-transit inventory columns, and an early-period feasibility hint when lead-time enforcement makes the plan infeasible.
 
 ---
 
