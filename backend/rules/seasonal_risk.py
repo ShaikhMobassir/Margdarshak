@@ -54,29 +54,39 @@ def _load_reference_files():
     return ports_data, cyclone_data
 
 
-def get_spanned_months(start_date, horizon_days):
+def _parse_date(value):
+    """Parse a YYYY-MM-DD string, datetime, or date into a date object."""
+    if isinstance(value, str):
+        # Support YYYY-MM-DD or ISO formats
+        clean_date_str = value.split("T")[0].split(" ")[0]
+        return datetime.strptime(clean_date_str, "%Y-%m-%d").date()
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return None
+
+
+def get_spanned_months(start_date, horizon_days, end_date=None):
     """
     Calculate the unique list of calendar months (1-12) spanned by the horizon.
 
     Args:
         start_date: str (YYYY-MM-DD), date, or datetime
         horizon_days: int
+        end_date: optional str (YYYY-MM-DD), date, or datetime; when provided,
+            spans all calendar months from start_date through end_date inclusive.
 
     Returns:
         List of integer months in chronological order of occurrence.
     """
-    if isinstance(start_date, str):
-        # Support YYYY-MM-DD or ISO formats
-        clean_date_str = start_date.split("T")[0].split(" ")[0]
-        dt = datetime.strptime(clean_date_str, "%Y-%m-%d").date()
-    elif isinstance(start_date, datetime):
-        dt = start_date.date()
-    elif isinstance(start_date, date):
-        dt = start_date
-    else:
+    dt = _parse_date(start_date)
+    if dt is None:
         dt = datetime.now().date()
 
-    end_dt = dt + timedelta(days=max(horizon_days, 1))
+    end_dt = _parse_date(end_date) if end_date is not None else None
+    if end_dt is None:
+        end_dt = dt + timedelta(days=max(horizon_days, 1))
 
     months = []
     curr = dt
@@ -89,7 +99,12 @@ def get_spanned_months(start_date, horizon_days):
     return months
 
 
-def compute_seasonal_risk(dest_port, forecast_start_date, horizon_days):
+def compute_seasonal_risk(
+    dest_port,
+    forecast_start_date,
+    horizon_days,
+    forecast_end_date=None,
+):
     """
     Compute seasonal cyclone risk for an Indian East Coast destination port.
 
@@ -97,6 +112,7 @@ def compute_seasonal_risk(dest_port, forecast_start_date, horizon_days):
         dest_port: str, destination port name (e.g. 'Paradip', 'Visakhapatnam')
         forecast_start_date: str or date, starting date of forecast window
         horizon_days: int, duration of forecast horizon in days
+        forecast_end_date: optional str or date, inclusive end date of forecast window
 
     Returns:
         dict: Structured risk evaluation object including tier, score, and explanation.
@@ -140,7 +156,11 @@ def compute_seasonal_risk(dest_port, forecast_start_date, horizon_days):
     peak_month_name = cyclone_profile.get("peak_month_name", MONTH_NAMES[peak_month])
     season_months = cyclone_profile.get("season_months", [4, 5, 6, 10, 11, 12])
 
-    spanned_months = get_spanned_months(forecast_start_date, horizon_days)
+    spanned_months = get_spanned_months(
+        forecast_start_date,
+        horizon_days,
+        end_date=forecast_end_date,
+    )
     spanned_month_names = [MONTH_NAMES[m] for m in spanned_months]
 
     overlaps_peak = peak_month in spanned_months

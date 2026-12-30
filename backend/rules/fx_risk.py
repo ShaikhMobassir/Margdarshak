@@ -30,8 +30,11 @@ Design Principles:
          (FEC / forward contract) recommended to protect operating margins.
 """
 
+import copy
 import os
 import sys
+import threading
+import time
 from datetime import date, timedelta
 from typing import Dict, Any, Optional
 import requests
@@ -58,13 +61,23 @@ THRESHOLDS_DOC = {
     "high": ">= 0.60% daily volatility std (severe forex turbulence, annualized > 10%)"
 }
 
+FX_CACHE_TTL_SECONDS = 3600
+_fx_cache: Dict[Any, Any] = {}
+_fx_cache_lock = threading.Lock()
 
-def fetch_recent_usd_inr(days: int = 45, timeout: int = 10) -> Dict[str, Dict[str, float]]:
+
+def clear_fx_cache() -> None:
+    """Clear the in-memory live FX response cache."""
+    with _fx_cache_lock:
+        _fx_cache.clear()
+
+
+def fetch_recent_usd_inr(days: int = 60, timeout: int = 10) -> Dict[str, Dict[str, float]]:
     """
     Fetch a rolling window of recent USD/INR rates directly from the Frankfurter API.
 
     Args:
-        days: int, number of calendar days to look back (default 45 to ensure >= 30 trading days).
+        days: int, number of calendar days to look back (default 60 to ensure >= 30 trading days).
         timeout: int, network request timeout in seconds (default 10s).
 
     Returns:
@@ -72,16 +85,31 @@ def fetch_recent_usd_inr(days: int = 45, timeout: int = 10) -> Dict[str, Dict[st
     """
     end = date.today()
     start = end - timedelta(days=days)
+    cache_key = (start.isoformat(), end.isoformat(), timeout)
+    now = time.monotonic()
+    with _fx_cache_lock:
+        cached_entry = _fx_cache.get(cache_key)
+        if cached_entry is not None:
+            cached_at, cached_rates = cached_entry
+            if now - cached_at < FX_CACHE_TTL_SECONDS:
+                return copy.deepcopy(cached_rates)
+            del _fx_cache[cache_key]
+
     url = f"https://api.frankfurter.dev/v1/{start.isoformat()}..{end.isoformat()}"
     resp = requests.get(url, params={"base": "USD", "symbols": "INR"}, timeout=timeout)
     resp.raise_for_status()
     data = resp.json()
-    return data.get("rates", {})
+    rates = data.get("rates", {})
+    if rates:
+        with _fx_cache_lock:
+            _fx_cache[cache_key] = (time.monotonic(), copy.deepcopy(rates))
+        return copy.deepcopy(rates)
+    return rates
 
 
 def rates_to_dataframe(rates: Dict[str, Any]) -> pd.DataFrame:
     """
-    Convert Frankfurter rates dict into a sorted, daily-resampled DataFrame.
+    Convert Frankfurter rates dict into a sorted DataFrame of observed dates.
 
     Args:
         rates: dict of format {date_str: {"INR": rate_float}} or {date_str: rate_float}
@@ -104,12 +132,8 @@ def rates_to_dataframe(rates: Dict[str, Any]) -> pd.DataFrame:
 
     df = pd.DataFrame(rows)
     df["date"] = pd.to_datetime(df["date"])
-    df = df.sort_values("date").reset_index(drop=True)
-
-    # Resample daily to forward-fill weekends and bank holidays
-    df = df.set_index("date")
-    df = df.resample("D").ffill()
-    df = df.dropna(subset=["rate"]).reset_index()
+    df = df.sort_values("date")
+    df = df.drop_duplicates(subset=["date"], keep="last").reset_index(drop=True)
     return df
 
 
@@ -121,7 +145,7 @@ def clean_fx_data(csv_path: str) -> pd.DataFrame:
         csv_path: str, path to the raw CSV file.
 
     Returns:
-        pd.DataFrame with 'date' and 'rate' columns, daily resampled, ffilled.
+        pd.DataFrame with 'date' and 'rate' columns, observed dates only.
     """
     df = pd.read_csv(csv_path)
 
@@ -171,14 +195,12 @@ def clean_fx_data(csv_path: str) -> pd.DataFrame:
     )
     df["rate"] = pd.to_numeric(cleaned_rate, errors="coerce")
 
-    # Filter, drop NaNs, sort chronologically
+    # Filter, drop NaNs, deduplicate, sort chronologically
     df = df[["date", "rate"]].dropna(subset=["date", "rate"])
-    df = df.sort_values("date").reset_index(drop=True)
-
-    # Resample daily to handle weekends and bank holidays
-    df = df.set_index("date")
-    df = df.resample("D").ffill()
-    df = df.dropna(subset=["rate"]).reset_index()
+    df = df.sort_values("date")
+    df = df.drop_duplicates(subset=["date"], keep="last").reset_index(
+        drop=True
+    )
 
     return df
 
@@ -209,7 +231,7 @@ def _data_unavailable_result(reason: str = "") -> Dict[str, Any]:
 def compute_fx_risk(
     csv_path: Optional[str] = None,
     rates_dict: Optional[Dict[str, Any]] = None,
-    days: int = 45,
+    days: int = 60,
     timeout: int = 10,
 ) -> Dict[str, Any]:
     """
@@ -222,7 +244,7 @@ def compute_fx_risk(
     Args:
         csv_path: str (optional), override path to USD/INR historical CSV for offline testing.
         rates_dict: dict (optional), pre-fetched rates dictionary for testing/mocking.
-        days: int, calendar days to fetch from live API (default 45).
+        days: int, calendar days to fetch from live API (default 60).
         timeout: int, network timeout in seconds (default 10).
 
     Returns:

@@ -222,10 +222,14 @@ def recommend_voyage(
     forecast_start_date = (
         forecast_data[0]["ds"] if forecast_data else None
     )
+    forecast_end_date = (
+        forecast_data[-1]["ds"] if forecast_data else None
+    )
     seasonal_risk = compute_seasonal_risk(
         destination,
         forecast_start_date,
         horizon_days,
+        forecast_end_date=forecast_end_date,
     )
     fx_risk = compute_fx_risk()
     idle_risk = evaluate_idle_time_risk(

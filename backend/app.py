@@ -12,6 +12,7 @@ import os
 import sys
 import json
 import math
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import FastAPI, Query, HTTPException
@@ -35,20 +36,36 @@ from backend.service import (
 )
 
 # Check if using synthetic data
-DATA_RAW_PATH = os.path.join(PROJECT_ROOT, "data", "raw", "bdi_historical.csv")
 USING_SYNTHETIC = True  # Will be updated at startup
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Print data source status on startup."""
+    global USING_SYNTHETIC
+    try:
+        USING_SYNTHETIC = _using_synthetic_data()
+        if not USING_SYNTHETIC:
+            print("=" * 70)
+            print("INFO: Using REAL Baltic Dry Index market data (2020-2026)")
+            print("=" * 70)
+    except Exception:
+        USING_SYNTHETIC = False
+    yield
+
 
 app = FastAPI(
     title="Freight Chartering Decision Support System",
     description="Margdarshak - Decision support dashboard for international bulk cargo shipping",
     version="1.1.0",
+    lifespan=lifespan,
 )
 
 # CORS middleware — must be added before routes
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -144,24 +161,10 @@ class OptimizeRequest(BaseModel):
         return self
 
 
-@app.on_event("startup")
-async def startup_event():
-    """Print data source status on startup."""
-    global USING_SYNTHETIC
-    try:
-        USING_SYNTHETIC = _using_synthetic_data()
-        if not USING_SYNTHETIC:
-            print("=" * 70)
-            print("INFO: Using REAL Baltic Dry Index market data (2020-2026)")
-            print("=" * 70)
-    except Exception:
-        USING_SYNTHETIC = False
-
-
 @app.get("/api/health")
 async def health_check():
     """Health check endpoint."""
-    return {"status": "healthy", "service": "daersk-freight-api"}
+    return {"status": "healthy", "service": "margdarshak-freight-api"}
 
 
 @app.get("/api/ports")
@@ -185,7 +188,7 @@ async def get_routes():
 
 
 @app.get("/api/recommend")
-async def recommend(
+def recommend(
     cargo_qty: float = Query(..., description="Cargo quantity in tonnes", gt=0),
     origin: str = Query(..., description="Origin port name (overseas loading port)"),
     destination: str = Query(..., description="Destination port name (Indian East Coast)"),
@@ -220,7 +223,7 @@ async def recommend(
 
 
 @app.post("/api/optimize")
-async def optimize_procurement(request: OptimizeRequest):
+def optimize_procurement(request: OptimizeRequest):
     """Run Stage 3 stochastic procurement optimization and baseline compare."""
     try:
         return optimize_procurement_schedule(
@@ -247,5 +250,8 @@ async def optimize_procurement(request: OptimizeRequest):
     except FileNotFoundError:
         raise HTTPException(
             status_code=500,
-            detail="Forecasting model not found. Run train_model.py first.",
+            detail=(
+                "Processed BDI dataset not found. Run data/clean.py to "
+                "generate data/processed/bdi_clean.csv."
+            ),
         )
