@@ -292,12 +292,13 @@ def solve_stochastic_procurement_milp(
     assumptions=None,
     time_limit_seconds=10.0,
 ):
-    """Solve a two-stage stochastic procurement MILP with CBC.
+    """Solve a single-stage risk-weighted multi-period procurement MILP with CBC.
 
-    First-stage shipment counts and ending inventories are shared across all
-    BDI scenarios. The objective is
-    ``(1 - risk_aversion_p90) * E[cost] + risk_aversion_p90 * cost_p90``
-    where each scenario cost includes voyage freight plus holding cost.
+    Shipment counts and ending inventories are shared across deterministic
+    p10/p50/p90 BDI bands; there are no second-stage recourse variables. The
+    objective is ``(1 - risk_aversion_p90) * E[cost] + risk_aversion_p90 *
+    cost_p90`` where each scenario cost includes voyage freight plus holding
+    cost.
     """
     weights = _validate_scenario_weights(scenario_weights)
     risk_aversion_p90 = _validate_risk_aversion_p90(risk_aversion_p90)

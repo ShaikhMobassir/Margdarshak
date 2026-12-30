@@ -73,7 +73,6 @@ margdarshak/
 │   └── workflows/ci.yml                # Python 3.11/3.12 CI: tests, validation, hygiene
 ├── data/
 │   ├── raw/Baltic_Dry_Index_Historical_Data.csv  # Historical BDI observations
-│   ├── raw/usd_inr_historical.csv      # Real USD/INR historical rates (RBI Archive)
 │   ├── reference/vessel_specs.json     # Vessel class specifications
 │   ├── reference/ports.json            # Destination ports with state mapping
 │   ├── reference/origin_ports.json     # Origin ports (overseas loading ports)
@@ -83,7 +82,6 @@ margdarshak/
 │   ├── processed/bdi_clean.csv         # Cleaned daily BDI data
 │   ├── README.md                       # BDI dataset and cleaning documentation
 │   ├── clean.py                        # Data cleaning pipeline
-│   ├── generate_routes.py              # Regenerates routes.json using searoute (dev only)
 │   └── refresh_bdi.py                  # Refresh BDI via --from-csv or --fetch, merge, retrain
 ├── backend/
 │   ├── app.py                          # FastAPI orchestration layer
@@ -97,11 +95,11 @@ margdarshak/
 │   ├── optimizer/
 │   │   ├── voyage_model.py             # S3.1 direct + two-port lightening voyage costs
 │   │   ├── milp_solver.py              # S3.2 deterministic CBC procurement MILP
-│   │   └── scenarios.py                # S3.3 stochastic p10/p50/p90 plan comparison
+│   │   └── scenarios.py                # S3.3 single-stage risk-weighted p10/p50/p90 comparison
 │   └── rules/
 │       ├── risk_flags.py               # Market volatility detection (40% weight)
 │       ├── seasonal_risk.py            # IMD cyclone landfall climatology (30% weight)
-│       ├── fx_risk.py                  # RBI USD/INR exchange rate risk (20% weight)
+│       ├── fx_risk.py                  # Frankfurter API live USD/INR (observed trading days, 1h TTL cache) (20% weight)
 │       ├── composite_risk.py           # Weighted composite scoring engine
 │       ├── idle_time.py                # Fleet utilization & parcel geometry (10% weight)
 │       └── market_timing.py            # Charter timing with stale-data/no-edge guards
@@ -119,6 +117,8 @@ margdarshak/
 │       ├── feasibility.py              # Tab 2: vessel feasibility & ranking
 │       ├── risk_analysis.py            # Tab 3: composite risk analysis
 │       └── procurement_optimizer.py    # Tab 4: Stage 3 procurement optimizer
+├── scripts/
+│   └── generate_routes.py              # Regenerates routes.json using searoute (dev only)
 ├── tests/                              # Pytest suite
 ├── requirements.txt                    # Lean runtime dependencies (default ARIMA stack)
 ├── requirements-dev.txt                # Dev-only tools (pytest, searoute)
@@ -138,7 +138,7 @@ margdarshak/
 | `/api/origin-ports` | GET | Origin ports (overseas loading ports) |
 | `/api/routes` | GET | Precomputed mathematical route distances and voyage metrics |
 | `/api/recommend` | GET | Main recommendation (forecast + vessels + voyage economics + risks) |
-| `/api/optimize` | POST | Multi-period stochastic procurement optimizer + rigid Panamax baseline comparison |
+| `/api/optimize` | POST | Single-stage risk-weighted multi-period MILP procurement optimizer + rigid Panamax baseline comparison |
 
 ### `/api/recommend` Parameters
 
@@ -151,9 +151,9 @@ margdarshak/
 
 ### `POST /api/optimize`
 
-Solves a multi-period, multi-origin procurement plan against Stage 2 ARIMA
-p10/p50/p90 BDI scenarios and compares it with a rigid direct-only Panamax
-baseline. The JSON request requires `origin_ports`, `dest_port`,
+Solves a single-stage risk-weighted multi-period MILP procurement plan over
+deterministic Stage 2 ARIMA p10/p50/p90 BDI bands and compares it with a rigid
+direct-only Panamax baseline. The JSON request requires `origin_ports`, `dest_port`,
 `period_demand_t`, `initial_inventory_t`, `safety_stock_t`, and
 `max_inventory_t`; optional controls include `risk_aversion_p90`,
 `max_shipments_per_period`, `allow_lightening`, `vessel_classes`,
@@ -169,7 +169,7 @@ details: `docs/STAGE3_OPTIMIZER.md`.
 
 ## Route Distance & Voyage Economics Engine
 
-Route distances are precomputed maritime sea-lane distances generated with the `searoute` library and cached in `data/reference/routes.json`. Runtime requests read those cached distances; they do not compute raw Haversine great-circle distances or apply an ad hoc detour multiplier. Regenerating the cache with `data/generate_routes.py` is a development-only task (`searoute` is listed in `requirements-dev.txt` and is never a runtime dependency).
+Route distances are precomputed maritime sea-lane distances generated with the `searoute` library and cached in `data/reference/routes.json`. Runtime requests read those cached distances; they do not compute raw Haversine great-circle distances or apply an ad hoc detour multiplier. Regenerating the cache with `scripts/generate_routes.py` is a development-only task (`searoute` is listed in `requirements-dev.txt` and is never a runtime dependency).
 
 $$\text{Voyage Days (Sea)} = \frac{\text{Cached Sea-Lane Distance (nm)}}{13.0 \text{ knots} \times 24 \text{ hrs/day}}$$
 
@@ -198,8 +198,6 @@ Total turnaround time includes:
   - **Production Refit:** After holdout evaluation, the final ARIMA model is refit on the full clean BDI series through `2026-09-01`; forecasts start strictly on the next trading day (`2026-09-02`).
   - **Prophet Opt-In:** `--engine prophet` retains the 3-year calendar training window; `--mcmc` (Prophet only) enables full Bayesian posterior sampling.
 - **Sub-Index / Units:** Forecasts remain strictly in composite BDI index points; no fabricated vessel-class multipliers are applied.
-- **Future Enhancements:**
-  - **Bunker Fuel Price Regressor:** A documented stub exists (`backend/forecasting/fuel_regressor.py`) to incorporate VLSFO prices as a model regressor. It is deliberately left unconnected and unimplemented until genuine historical fuel price data (`data/raw/vlsfo_price_historical.csv`) is provided, maintaining the project's standard against using fabricated/synthetic data for features.
 
 ### Forecast Performance & Limitations
 
@@ -218,11 +216,13 @@ Total turnaround time includes:
 - **Calibration limitation:** Mean 80% PI coverage is **93.8%** for ARIMA (+13.7 pp over-coverage) versus **79.7%** for Naive (-0.3 pp, near calibration). The benchmark report's formal selection rule therefore recommended Naive; ARIMA remains the production default and this limitation is disclosed rather than hidden.
 - **Refresh workflow:** BDI observations become stale as time advances. Refresh the processed series and retrain the model with:
   ```bash
-  python data/refresh_bdi.py --from-csv /path/to/bdi.csv
+  python -m data.refresh_bdi --from-csv /path/to/bdi.csv
   # or fetch the latest series:
-  python data/refresh_bdi.py --fetch
+  python -m data.refresh_bdi --fetch
+  # if Stooq blocks keyless requests, pass --api-key or set STOOQ_API_KEY:
+  python -m data.refresh_bdi --fetch --api-key <your-key>
   ```
-  The refresh path merges and deduplicates observations before retraining. `get_data_freshness()` flags data older than **7 days** as stale, and market timing returns `STALE_DATA` rather than presenting historical forecasts as current advice. Full benchmark tables and protocol: `docs/STAGE2_BENCHMARK.md`.
+  `--fetch` supports `--api-key` / `STOOQ_API_KEY`; if Stooq blocks keyless requests, fall back to a manually downloaded CSV with `--from-csv`. The refresh path merges and deduplicates observations before retraining. `get_data_freshness()` flags data older than **7 days** as stale, and market timing returns `STALE_DATA` rather than presenting historical forecasts as current advice. Full benchmark tables and protocol: `docs/STAGE2_BENCHMARK.md`.
 
 ---
 
@@ -233,8 +233,11 @@ classes, and optional two-port lightening voyages. All USD figures use
 configurable, **unverified scenario assumptions** from
 `data/reference/optimizer_assumptions.json` (`cost_basis:
 scenario_assumptions_unverified`), paired with the Stage 2 ARIMA 80% BDI bands
-(`p10` / `p50` / `p90`). The deterministic CBC MILP shares shipment counts and
-ending inventories across the three BDI scenarios and minimizes
+(`p10` / `p50` / `p90`). The solver is a **single-stage risk-weighted
+multi-period MILP** evaluated across deterministic p10/p50/p90 BDI bands — there
+are no second-stage recourse variables. Shipment counts and ending inventories
+are shared across the three bands, and period `t` currently models
+arrival/delivery periods. It minimizes
 `(1 - risk_aversion_p90) * E[cost] + risk_aversion_p90 * cost_p90`. The
 Streamlit **Tab 4: Procurement Optimizer** exposes the same flow through
 `backend.service.optimize_procurement_schedule(...)`.
@@ -304,9 +307,9 @@ Overall Composite Tier Classification:
 
 | Criterion | Nominal Weight | Underlying Data Source | Methodology & Decision Logic |
 |---|---|---|---|
-| **Market Volatility** | **40%** | Baltic Dry Index (BDI) via ARIMA Forecasting Model | Measures forward uncertainty spread: $\frac{\text{Upper Band} - \text{Lower Band}}{\text{Forecast Rate}} \times 100$. Identifies dates where uncertainty exceeds the 15% corporate threshold, computes horizon trend slope, and determines the first action cutoff date. |
-| **Seasonal / Cyclone Risk** | **30%** | **India Meteorological Department (IMD) / RSMC New Delhi** Tropical Cyclone Landfall Climatology ([rsmcnewdelhi.imd.gov.in](https://rsmcnewdelhi.imd.gov.in/landfall.php)) | Evaluates historical Bay of Bengal tropical cyclone landfall frequency for Indian East Coast destination ports. Over 60% of Bay of Bengal cyclones strike the East Coast during the post-monsoon (Oct–Dec) and pre-monsoon (Apr–Jun) seasons. High risk (Score 75) triggers if the horizon overlaps the state's historical peak landfall month (Odisha/West Bengal peak in October; Andhra Pradesh peaks in November; Tamil Nadu peaks in December). *Disclosed: Climatological historical baseline, not live weather radar.* |
-| **Currency / FX Risk (USD/INR)** | **20%** | **Frankfurter API (Live)** ([api.frankfurter.dev](https://api.frankfurter.dev)) | Ocean freight is quoted in USD; Indian end-users settle in INR. Rupee depreciation between fixture agreement and laycan payment increases effective landed cost. Fetches fresh live exchange rates at request time and computes a 30-day rolling standard deviation of daily % changes: Low (<0.30%), Moderate (0.30%–0.60%), High (≥0.60%). If the live API is unreachable or times out, synthetic data is **never** fabricated; status is marked `data_unavailable` and its 20% weight is proportionally re-allocated across active criteria. |
+| **Market Volatility** | **40%** | Baltic Dry Index (BDI) realized returns & ARIMA Forecasting Model | The overall market-regime verdict uses the trailing 30-trading-day standard deviation of realized BDI daily returns: `<2.0%` Low, `2.0–<3.5%` Moderate, `3.5–<5.0%` High, `≥5.0%` Severe. This reflects actual market volatility rather than a verdict that grows monotonically with forecast horizon. ARIMA 80% prediction-interval spreads $\frac{\text{Upper Band} - \text{Lower Band}}{\text{Forecast Rate}} \times 100$ remain tracked per day (15% / 20% / 25% tiers), along with horizon trend slope and the first action cutoff date. |
+| **Seasonal / Cyclone Risk** | **30%** | **India Meteorological Department (IMD) / RSMC New Delhi** Tropical Cyclone Landfall Climatology ([rsmcnewdelhi.imd.gov.in](https://rsmcnewdelhi.imd.gov.in/landfall.php)) | Evaluates historical Bay of Bengal tropical cyclone landfall frequency for Indian East Coast destination ports. Checks the full calendar span from forecast start through `forecast_end_date` (accounting for trading-day horizons). Over 60% of Bay of Bengal cyclones strike the East Coast during the post-monsoon (Oct–Dec) and pre-monsoon (Apr–Jun) seasons. High risk (Score 75) triggers if the span overlaps the state's historical peak landfall month (Odisha/West Bengal peak in October; Andhra Pradesh peaks in November; Tamil Nadu peaks in December). *Disclosed: Climatological historical baseline, not live weather radar.* |
+| **Currency / FX Risk (USD/INR)** | **20%** | **Frankfurter API (Live)** ([api.frankfurter.dev](https://api.frankfurter.dev)) | Ocean freight is quoted in USD; Indian end-users settle in INR. Rupee depreciation between fixture agreement and laycan payment increases effective landed cost. Fetches live exchange rates from Frankfurter with a 1-hour in-memory TTL cache and computes the trailing 30 observed trading-day standard deviation of daily % returns (no weekend forward-fill): Low (<0.30%), Moderate (0.30%–<0.60%), High (≥0.60%). If the live API is unreachable or times out, synthetic data is **never** fabricated; status is marked `data_unavailable` and its 20% weight is proportionally re-allocated across active criteria. |
 | **Fleet Utilization & Idle-Time** | **10%** | Vessel specifications & voyage parcel sizing geometry | Assesses dead-freight penalties from cargo parcel sizing relative to vessel DWT (<60% High, <80% Moderate) and downward freight market momentum. Suggests spot vs Contract of Affreightment (COA) positioning. |
 
 ### 2. Disclosed Weighting Scheme Rationale
@@ -319,8 +322,8 @@ The 40 / 30 / 20 / 10 weighting allocation is disclosed as an **operational star
 ### 3. Architectural Design Distinction: Live FX API vs. Static Forecasting Data
 The system makes a deliberate architectural distinction between how freight rate forecasting and currency volatility risk are sourced:
 - **ML Forecasting Models (BDI / Freight Rates):** Static historical data is appropriate for training machine-learning models (ARIMA / autoregressive time-series models). The model ingests multi-year historical time-series, learns cyclical and autoregressive structure, and projects **forward** mathematically into the 90-day future horizon.
-- **Rolling Risk Metrics (Currency / FX Volatility):** A rolling volatility indicator measures current regime turbulence ($std$ of daily % changes over the trailing 30-day window). If this relied on a static downloaded CSV file, the calculation would measure volatility from the most recent 30 days *in that file*—meaning as real time advances past the file's download date, the metric would freeze in an increasingly stale historical window, rendering it operationally misleading.
-- **The Solution:** A live API call to the open-source **Frankfurter API** (`https://api.frankfurter.dev`) is executed at request time. It requires no API key or paid subscription, sources official central bank reference rates, and guarantees that every dashboard evaluation reflects genuine, current currency volatility.
+- **Rolling Risk Metrics (Currency / FX Volatility):** A rolling volatility indicator measures current regime turbulence ($std$ of daily % returns over the trailing 30 observed trading-day window, with no weekend forward-fill). If this relied on a static downloaded CSV file, the calculation would measure volatility from the most recent 30 days *in that file*—meaning as real time advances past the file's download date, the metric would freeze in an increasingly stale historical window, rendering it operationally misleading.
+- **The Solution:** A live API call to the open-source **Frankfurter API** (`https://api.frankfurter.dev`) is fetched from the API and cached in an in-memory 1-hour TTL cache. It requires no API key or paid subscription, sources official central bank reference rates, and guarantees that every dashboard evaluation reflects genuine, current currency volatility.
 - **Graceful Network Degradation:** If the live network call fails (e.g. offline environment or >10s timeout), the system never fabricates synthetic currency numbers. Instead, it reports `data_unavailable` and proportionally re-allocates the 20% weight across the active criteria:
   - **Market Volatility:** $\frac{40}{80} = 50.0\%$
   - **Seasonal Cyclone Risk:** $\frac{30}{80} = 37.5\%$
@@ -392,18 +395,19 @@ Reference data (vessel specs, ports) is static and loaded from JSON files. The f
 
 ## Deployment
 
-### Recommended: Streamlit Community Cloud (simplest)
+The project has two independent entrypoints that share `backend/service.py`:
+
+### Recommended: Streamlit Community Cloud (standalone in-process UI)
+
+`frontend/streamlit_app.py` imports and calls `backend/service.py` directly in-process — it does not make HTTP calls to FastAPI and needs no backend URL configuration.
 
 1. Push the repo to GitHub
 2. Go to [share.streamlit.io](https://share.streamlit.io)
 3. Point it at `frontend/streamlit_app.py`
-4. Set the `API_BASE_URL` environment variable to point to your deployed backend
 
-### Alternative: Backend on Render/Railway + Frontend on Streamlit Cloud
+### Alternative: Standalone FastAPI REST API
 
-1. Deploy backend to Render.com using the `Procfile` (free tier)
-2. Deploy frontend to Streamlit Community Cloud
-3. Set `API_BASE_URL` environment variable in Streamlit Cloud settings
+`backend/app.py` exposes the same `backend/service.py` orchestration layer as a standalone REST API. If you need the REST endpoints separately, deploy it with the `Procfile` (e.g. on Render or Railway).
 
 > **Note:** Free hosting tiers often sleep after inactivity and take 20–30 seconds to wake on first request. Open the link a minute before presenting.
 
@@ -411,4 +415,4 @@ Reference data (vessel specs, ports) is static and loaded from JSON files. The f
 
 ## License
 
-Built for Smart India Hackathon 2026 (Margdarshak).
+This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.

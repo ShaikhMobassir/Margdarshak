@@ -531,6 +531,13 @@ def render_cost_timing_tab(
     total_days = meta.get("total_voyage_days")
 
     if route_dist:
+        route_adjustment_factor = meta.get("route_adjustment_factor", 1.0)
+        if route_adjustment_factor == 1.0:
+            route_distance_subtext = "Cached searoute sea-lane distance"
+        else:
+            route_distance_subtext = (
+                f"Haversine fallback: {route_dist:,} nm (1.10x factor)"
+            )
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             st.markdown(
@@ -538,7 +545,7 @@ def render_cost_timing_tab(
                 <div class="metric-box">
                     <div class="metric-label">Route Distance</div>
                     <div class="metric-value">{adj_dist:,} <span style="font-size: 0.85rem; font-weight: 500; color: var(--text-color, #94A3B8); opacity: 0.8;">nm</span></div>
-                    <div class="metric-subtext">Haversine base: {route_dist:,} nm (1.10x factor)</div>
+                    <div class="metric-subtext">{route_distance_subtext}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,

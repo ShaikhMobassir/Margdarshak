@@ -163,6 +163,9 @@ class ARIMAModelAdapter(Forecaster):
         horizon = _positive_int("horizon", horizon)
         if self._results is None:
             raise RuntimeError("Fit the model before calling predict().")
+        # statsmodels SARIMAX get_forecast().summary_frame() returns
+        # out-of-sample prediction intervals (including innovation variance)
+        # under the column names mean_ci_lower / mean_ci_upper.
         frame = self._results.get_forecast(steps=horizon).summary_frame(
             alpha=_INTERVAL_ALPHA
         )

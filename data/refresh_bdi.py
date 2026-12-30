@@ -10,6 +10,7 @@ import io
 import os
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -197,17 +198,29 @@ def refresh_from_csv(
     )
 
 
+def _append_api_key(url, api_key):
+    if not api_key:
+        return url
+    separator = "&" if "?" in url else "?"
+    return f"{url}{separator}apikey={urllib.parse.quote(str(api_key), safe='')}"
+
+
 def fetch_bdi_csv(
     url=STOOQ_BDI_URL,
     timeout=DEFAULT_FETCH_TIMEOUT_SECONDS,
+    api_key=None,
 ):
     """Download and validate BDI daily CSV data; fail loudly on any issue."""
     manual_hint = (
-        "Download a BDI CSV manually from Stooq/Investing.com/MacroMicro "
-        "and run `python -m data.refresh_bdi --from-csv <path>`."
+        "Set STOOQ_API_KEY or pass --api-key if Stooq blocks keyless "
+        "requests, or download a BDI CSV manually from "
+        "Stooq/Investing.com/MacroMicro and run "
+        "`python -m data.refresh_bdi --from-csv <path>`."
     )
+    resolved_api_key = api_key or os.environ.get("STOOQ_API_KEY")
+    request_url = _append_api_key(url, resolved_api_key)
     request = urllib.request.Request(
-        url,
+        request_url,
         headers={"User-Agent": "Mozilla/5.0 (compatible; Margdarshak/1.0)"},
     )
     try:
@@ -271,11 +284,22 @@ def main(argv=None):
         default=DEFAULT_FETCH_TIMEOUT_SECONDS,
         help="Download timeout in seconds for --fetch.",
     )
+    parser.add_argument(
+        "--api-key",
+        default=None,
+        help=(
+            "Optional Stooq API key for --fetch (falls back to "
+            "STOOQ_API_KEY environment variable)."
+        ),
+    )
     args = parser.parse_args(argv)
 
     try:
         if args.fetch:
-            incoming = fetch_bdi_csv(timeout=args.timeout)
+            incoming = fetch_bdi_csv(
+                timeout=args.timeout,
+                api_key=args.api_key or os.environ.get("STOOQ_API_KEY"),
+            )
             merged = _refresh_from_frame(
                 incoming,
                 processed_path=args.processed_path,

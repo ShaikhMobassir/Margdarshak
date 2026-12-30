@@ -242,7 +242,7 @@ def find_optimal_entry_window(
             f"The forecast curve is flat/mean-reverting: the best entry window "
             f"offers only {timing_edge_pct:.1f}% expected advantage versus the "
             f"horizon baseline, below the {MIN_TIMING_EDGE_PCT:.1f}% meaningful-edge "
-            f"threshold. The forecast shows no statistically meaningful rate edge "
+            f"threshold. The forecast shows no material rate edge "
             f"across the horizon; monitor spot movements instead of committing on "
             f"a timing signal."
         )

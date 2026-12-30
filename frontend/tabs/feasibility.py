@@ -4,8 +4,6 @@ import pandas as pd
 import pydeck as pdk
 import streamlit as st
 
-from frontend.styles import _format_usd_or_na
-
 
 def get_maritime_route_data(
     origin_name,
@@ -265,7 +263,7 @@ def render_feasibility_tab(
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
                     <span class="verdict-badge low">FEASIBILITY STATUS: COMPLIANT ALLOCATION AVAILABLE</span>
                     <span style="font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #10B981;">
-                        PORT & VESSEL BOUNDARIES VERIFIED
+                        PHYSICAL CONSTRAINTS SATISFIED — SEE VERIFICATION FLAGS
                     </span>
                 </div>
                 <div style="font-size: 1.35rem; font-weight: 700; color: var(--text-color, inherit); margin-bottom: 6px;">
@@ -308,13 +306,6 @@ def render_feasibility_tab(
     if feasible:
         rows = []
         for v in feasible:
-            rate_per_tonne_usd = v.get("rate_per_tonne")
-            rate_per_tonne_label = _format_usd_or_na(
-                rate_per_tonne_usd, suffix="/t"
-            )
-            if rate_per_tonne_usd is not None:
-                rate_per_tonne_label += f" ({v.get('rate_index', '')})"
-
             rows.append(
                 {
                     "Vessel Class": v["vessel_class"],
@@ -322,15 +313,6 @@ def render_feasibility_tab(
                     "Draft / Beam / LOA": f"{v['draft_m']}m / {v.get('beam_m', '-')}m / {v['loa_m']}m",
                     "Sea Days": f"{v.get('sea_days', v.get('voyage_days', '-'))} d",
                     "Berth Days": f"{v.get('berth_days', '-')} d",
-                    "Charter Day Rate": _format_usd_or_na(
-                        v.get("daily_charter_rate"),
-                        decimals=0,
-                        suffix="/day",
-                    ),
-                    "Total Voyage Cost": _format_usd_or_na(
-                        v.get("total_cost"), decimals=0
-                    ),
-                    "Freight Rate ($/t)": rate_per_tonne_label,
                     "Allocation Status": "FEASIBLE",
                 }
             )
@@ -372,6 +354,13 @@ def render_feasibility_tab(
     sea_days = meta.get("route_sea_days") or round(
         adj_dist / (13.0 * 24), 1
     )
+    route_adjustment_factor = meta.get("route_adjustment_factor", 1.0)
+    if route_adjustment_factor == 1.0:
+        route_distance_subtext = "Cached searoute sea-lane distance"
+    else:
+        route_distance_subtext = (
+            f"Haversine fallback: {route_dist:,} nm (1.10x factor)"
+        )
 
     origin_lat = float(origin_spec.get("lat", 0.0))
     origin_lon = float(origin_spec.get("lon", 0.0))
@@ -524,7 +513,7 @@ def render_feasibility_tab(
                 <div class="metric-box">
                     <div class="metric-label">Route Distance</div>
                     <div class="metric-value" style="font-size: 1.30rem;">{adj_dist:,} nm</div>
-                    <div class="metric-subtext">Haversine base: {route_dist:,} nm (1.10x factor)</div>
+                    <div class="metric-subtext">{route_distance_subtext}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
