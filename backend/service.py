@@ -546,6 +546,8 @@ def optimize_procurement_schedule(
     baseline_vessel_classes=("Panamax",),
     scenario_weights=None,
     time_limit_seconds=10.0,
+    enforce_lead_time=False,
+    in_transit_arrivals_t=None,
 ):
     """Orchestrate Stage 2 forecast aggregation and S3.3 optimization."""
     origins = _deduplicate_origin_ports(origin_ports)
@@ -593,6 +595,9 @@ def optimize_procurement_schedule(
         "max_shipments_per_period": max_shipments_per_period,
         "assumptions": None,
         "time_limit_seconds": time_limit_seconds,
+        "enforce_lead_time": enforce_lead_time,
+        "trading_days_per_period": trading_days_per_period,
+        "in_transit_arrivals_t": in_transit_arrivals_t,
     }
     if allow_lightening:
         comparison_result = _scenarios.compare_optimizer_vs_baseline(
@@ -639,6 +644,12 @@ def optimize_procurement_schedule(
             comparison_result["optimizer"]["scenario_weights"]
         ),
         "time_limit_seconds": time_limit_seconds,
+        "enforce_lead_time": bool(enforce_lead_time),
+        "in_transit_arrivals_t": (
+            [0.0] * len(demand_t)
+            if in_transit_arrivals_t is None
+            else [float(value) for value in in_transit_arrivals_t]
+        ),
     }
     return {
         "cost_basis": _voyage_model.COST_BASIS,

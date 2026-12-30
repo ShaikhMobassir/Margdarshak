@@ -23,6 +23,7 @@ def _render_procurement_optimizer_results(result):
     )
     status = str(optimizer.get("status", "UNKNOWN"))
     baseline_status = str(baseline.get("status", "UNKNOWN"))
+    enforce_lead_time = bool(inputs.get("enforce_lead_time", False))
 
     if status == "INFEASIBLE":
         st.error(
@@ -30,6 +31,13 @@ def _render_procurement_optimizer_results(result):
             "the selected demand, inventory bounds, and shipment cadence. "
             "Adjust demand, inventory limits, origins, vessel options, or lightening."
         )
+        if enforce_lead_time:
+            st.info(
+                "Lead-time hint: early-period demand may exceed initial inventory + "
+                "in-transit cargo within ocean transit lead time (ocean voyages take "
+                "1-2 periods). Increase initial inventory or add cargo already at sea "
+                "for the early periods, or disable lead-time enforcement."
+            )
     elif status not in ("OPTIMAL", "FEASIBLE"):
         st.warning(
             f"Procurement optimizer did not return a solved plan (status: {status}). "
@@ -248,9 +256,26 @@ def _render_procurement_optimizer_results(result):
         for index, row in enumerate(schedule):
             voyage_type = str(row.get("voyage_type", ""))
             p90_line_costs = row.get("scenario_line_costs_usd") or {}
-            schedule_rows.append(
+            schedule_row = {}
+            if enforce_lead_time:
+                schedule_row.update(
+                    {
+                        "Charter Period": int(
+                            row.get("charter_period", row.get("period", index))
+                        )
+                        + 1,
+                        "Arrival Period": int(
+                            row.get("arrival_period", row.get("period", index))
+                        )
+                        + 1,
+                        "Lead (Periods)": row.get("lead_periods"),
+                        "Voyage Days": row.get("voyage_total_days"),
+                    }
+                )
+            else:
+                schedule_row["Period"] = int(row.get("period", index)) + 1
+            schedule_row.update(
                 {
-                    "Period": int(row.get("period", index)) + 1,
                     "Origin": row.get("origin", "N/A"),
                     "Destination": row.get("dest", "N/A"),
                     "Vessel Class": row.get("vessel_class", "N/A"),
@@ -270,27 +295,36 @@ def _render_procurement_optimizer_results(result):
                     "P90 Line Cost (USD)": p90_line_costs.get("p90"),
                 }
             )
+            schedule_rows.append(schedule_row)
+        schedule_column_config = {
+            "Cargo (MT)": st.column_config.NumberColumn(
+                format="%,.1f"
+            ),
+            "Lightened (MT)": st.column_config.NumberColumn(
+                format="%,.1f"
+            ),
+            "Remaining (MT)": st.column_config.NumberColumn(
+                format="%,.1f"
+            ),
+            "Expected Line Cost (USD)": st.column_config.NumberColumn(
+                format="$%,.2f"
+            ),
+            "P90 Line Cost (USD)": st.column_config.NumberColumn(
+                format="$%,.2f"
+            ),
+        }
+        if enforce_lead_time:
+            schedule_column_config["Lead (Periods)"] = (
+                st.column_config.NumberColumn(format="%d")
+            )
+            schedule_column_config["Voyage Days"] = (
+                st.column_config.NumberColumn(format="%.2f")
+            )
         st.dataframe(
             pd.DataFrame(schedule_rows),
             width="stretch",
             hide_index=True,
-            column_config={
-                "Cargo (MT)": st.column_config.NumberColumn(
-                    format="%,.1f"
-                ),
-                "Lightened (MT)": st.column_config.NumberColumn(
-                    format="%,.1f"
-                ),
-                "Remaining (MT)": st.column_config.NumberColumn(
-                    format="%,.1f"
-                ),
-                "Expected Line Cost (USD)": st.column_config.NumberColumn(
-                    format="$%,.2f"
-                ),
-                "P90 Line Cost (USD)": st.column_config.NumberColumn(
-                    format="$%,.2f"
-                ),
-            },
+            column_config=schedule_column_config,
         )
     elif status in ("OPTIMAL", "FEASIBLE"):
         st.info(
@@ -310,13 +344,28 @@ def _render_procurement_optimizer_results(result):
     inventory_trajectory = optimizer.get("inventory_trajectory") or []
     safety_stock_t = inputs.get("safety_stock_t")
     max_inventory_t = inputs.get("max_inventory_t")
+    in_transit_inputs = inputs.get("in_transit_arrivals_t") or []
+    show_in_transit = any(value != 0 for value in in_transit_inputs)
     if inventory_trajectory:
         inventory_rows = []
         for index, row in enumerate(inventory_trajectory):
-            inventory_rows.append(
+            inventory_row = {
+                "Period": int(row.get("period", index)) + 1,
+                "Demand (MT)": row.get("demand_t"),
+            }
+            if show_in_transit:
+                inventory_row.update(
+                    {
+                        "Scheduled Arrivals (t)": row.get(
+                            "scheduled_arrivals_t"
+                        ),
+                        "In-Transit Arrivals (t)": row.get(
+                            "in_transit_arrivals_t"
+                        ),
+                    }
+                )
+            inventory_row.update(
                 {
-                    "Period": int(row.get("period", index)) + 1,
-                    "Demand (MT)": row.get("demand_t"),
                     "Delivered (MT)": row.get("delivered_t"),
                     "Ending Inventory (MT)": row.get(
                         "ending_inventory_t"
@@ -325,34 +374,45 @@ def _render_procurement_optimizer_results(result):
                     "Max Inventory (MT)": max_inventory_t,
                 }
             )
+            inventory_rows.append(inventory_row)
         inventory_df = pd.DataFrame(inventory_rows)
+        inventory_column_config = {
+            "Demand (MT)": st.column_config.NumberColumn(
+                format="%,.1f"
+            ),
+            "Delivered (MT)": st.column_config.NumberColumn(
+                format="%,.1f"
+            ),
+            "Ending Inventory (MT)": st.column_config.NumberColumn(
+                format="%,.1f"
+            ),
+            "Safety Stock (MT)": st.column_config.NumberColumn(
+                format="%,.1f"
+            ),
+            "Max Inventory (MT)": st.column_config.NumberColumn(
+                format="%,.1f"
+            ),
+        }
+        if show_in_transit:
+            inventory_column_config["Scheduled Arrivals (t)"] = (
+                st.column_config.NumberColumn(format="%,.1f")
+            )
+            inventory_column_config["In-Transit Arrivals (t)"] = (
+                st.column_config.NumberColumn(format="%,.1f")
+            )
         st.dataframe(
             inventory_df,
             width="stretch",
             hide_index=True,
-            column_config={
-                "Demand (MT)": st.column_config.NumberColumn(
-                    format="%,.1f"
-                ),
-                "Delivered (MT)": st.column_config.NumberColumn(
-                    format="%,.1f"
-                ),
-                "Ending Inventory (MT)": st.column_config.NumberColumn(
-                    format="%,.1f"
-                ),
-                "Safety Stock (MT)": st.column_config.NumberColumn(
-                    format="%,.1f"
-                ),
-                "Max Inventory (MT)": st.column_config.NumberColumn(
-                    format="%,.1f"
-                ),
-            },
+            column_config=inventory_column_config,
         )
         metric_columns = [
             column
             for column in [
                 "Demand (MT)",
                 "Delivered (MT)",
+                "Scheduled Arrivals (t)",
+                "In-Transit Arrivals (t)",
                 "Ending Inventory (MT)",
                 "Safety Stock (MT)",
                 "Max Inventory (MT)",
@@ -443,6 +503,12 @@ def render_procurement_optimizer_tab(
         dest_names.index("Paradip") if "Paradip" in dest_names else 0
     )
 
+    enforce_lead_time = st.checkbox(
+        "Enforce Voyage Lead Times (charter-to-arrival lag)",
+        value=False,
+        key="opt_enforce_lead_time",
+    )
+
     with st.form("procurement_optimizer_form"):
         col_left, col_right = st.columns(2)
         with col_left:
@@ -523,6 +589,32 @@ def render_procurement_optimizer_tab(
                 value=True,
                 key="opt_allow_lightening",
             )
+        in_transit_arrivals = []
+        if enforce_lead_time:
+            st.markdown(
+                "**Cargo Already at Sea (In-Transit Arrivals, MT)**"
+            )
+            st.caption(
+                "Ocean voyages take 1-2 periods (28 calendar days per 20-trading-day "
+                "period), so Period 1 demand requires existing stock or cargo already "
+                "at sea. Period 1 defaults to Period 1 demand; later periods default "
+                "to 0."
+            )
+            in_transit_cols = st.columns(int(periods))
+            default_in_transit = [float(demand_t)] + [0.0] * (
+                int(periods) - 1
+            )
+            for index in range(int(periods)):
+                with in_transit_cols[index]:
+                    in_transit_value = st.number_input(
+                        f"Period {index + 1} (MT)",
+                        min_value=0.0,
+                        value=default_in_transit[index],
+                        step=1000.0,
+                        format="%.0f",
+                        key=f"opt_in_transit_arrivals_{index}",
+                    )
+                    in_transit_arrivals.append(float(in_transit_value))
         submitted = st.form_submit_button(
             "RUN PROCUREMENT OPTIMIZER",
             type="primary",
@@ -548,6 +640,10 @@ def render_procurement_optimizer_tab(
                 risk_aversion_p90=float(risk_aversion_p90),
                 max_shipments_per_period=int(max_shipments),
                 allow_lightening=bool(allow_lightening),
+                enforce_lead_time=bool(enforce_lead_time),
+                in_transit_arrivals_t=(
+                    in_transit_arrivals if enforce_lead_time else None
+                ),
             )
             st.session_state["procurement_optimizer_result"] = result
         except Exception as exc:

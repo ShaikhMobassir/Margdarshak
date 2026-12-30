@@ -126,6 +126,16 @@ class OptimizeRequest(BaseModel):
     )
     scenario_weights: dict[str, NonNegativeFloat] | None = None
     time_limit_seconds: PositiveFloat = 10.0
+    enforce_lead_time: bool = Field(
+        default=False,
+        description="Model ocean voyage transit lag between charter period and arrival period",
+    )
+    in_transit_arrivals_t: (
+        list[Annotated[float, Field(ge=0)]] | None
+    ) = Field(
+        default=None,
+        description="Pre-chartered cargo already at sea arriving in each period (tonnes)",
+    )
 
     @field_validator("origin_ports", "baseline_vessel_classes")
     @classmethod
@@ -152,11 +162,29 @@ class OptimizeRequest(BaseModel):
                 )
         return values
 
+    @field_validator("in_transit_arrivals_t")
+    @classmethod
+    def validate_finite_in_transit_arrivals(cls, values):
+        if values is not None:
+            for value in values:
+                if not math.isfinite(value):
+                    raise ValueError(
+                        "in_transit_arrivals_t must contain finite numbers"
+                    )
+        return values
+
     @model_validator(mode="after")
     def validate_inventory_bounds(self):
         if self.safety_stock_t > self.max_inventory_t:
             raise ValueError(
                 "safety_stock_t must be less than or equal to max_inventory_t"
+            )
+        if (
+            self.in_transit_arrivals_t is not None
+            and len(self.in_transit_arrivals_t) != len(self.period_demand_t)
+        ):
+            raise ValueError(
+                "in_transit_arrivals_t must match the length of period_demand_t"
             )
         return self
 
@@ -244,6 +272,8 @@ def optimize_procurement(request: OptimizeRequest):
             baseline_vessel_classes=request.baseline_vessel_classes,
             scenario_weights=request.scenario_weights,
             time_limit_seconds=request.time_limit_seconds,
+            enforce_lead_time=request.enforce_lead_time,
+            in_transit_arrivals_t=request.in_transit_arrivals_t,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

@@ -124,11 +124,34 @@ Implemented in `backend/optimizer/scenarios.py`.
 
 The solver is a single-stage risk-weighted multi-period MILP. Shipment counts
 and ending inventories are shared across deterministic BDI bands (`p10`,
-`p50`, `p90`); there are no second-stage recourse variables. Period `t` models
-arrival/delivery periods (shipments selected in period `t` are delivered in
-period `t`). Scenario values come from the period aggregation of the Stage 2
-ARIMA forecast. Default scenario weights are `{"p10": 0.2, "p50": 0.6, "p90":
-0.2}` and must sum to 1.
+`p50`, `p90`); there are no second-stage recourse variables. By default
+(`enforce_lead_time=False`) period `t` models arrival/delivery periods
+(shipments selected in period `t` are delivered in period `t`), preserving the
+backward-compatible benchmark. Scenario values come from the period aggregation
+of the Stage 2 ARIMA forecast. Default scenario weights are `{"p10": 0.2,
+"p50": 0.6, "p90": 0.2}` and must sum to 1.
+
+### Voyage lead-time mode and in-transit cargo
+
+With `enforce_lead_time=True`, shipments are chartered in period `t` and arrive
+after a voyage-specific transit lag:
+
+```text
+lead_periods = max(1, ceil(total_days / (trading_days_per_period * 7 / 5)))
+```
+
+`trading_days_per_period * 7 / 5` converts trading days to calendar days (20
+trading days/period = 28 calendar days). This yields a 1-period charter-to-
+arrival lag for Asia/Australia/Mozambique routes and a 2-period lag for the US
+East Coast. Shipments chartered in periods whose arrival would fall beyond the
+planning horizon are disallowed. Optional `in_transit_arrivals_t` supplies
+pre-chartered cargo already at sea arriving in each period (tonnes, finite and
+non-negative, same length as `period_demand_t`; default zeros). Because new
+charters cannot arrive in Period 0 under lead-time enforcement, early-period
+demand must be covered by initial inventory plus in-transit cargo; otherwise
+the MILP is `INFEASIBLE`. The service response `inputs` echoes
+`enforce_lead_time` and `in_transit_arrivals_t` (defaulting to
+`[0.0] * len(period_demand_t)` when omitted).
 
 For each scenario `s`:
 
@@ -189,6 +212,8 @@ Request body (`OptimizeRequest`, extra fields forbidden):
 | `baseline_vessel_classes` | list[str] | `["Panamax"]` | Rigid baseline classes |
 | `scenario_weights` | dict or null | `null` | `p10`/`p50`/`p90` weights summing to 1 |
 | `time_limit_seconds` | float > 0 | `10.0` | Solver time limit |
+| `enforce_lead_time` | bool | `false` | Model charter-to-arrival ocean transit lag; `false` keeps arrival-period benchmarking |
+| `in_transit_arrivals_t` | list[float ≥ 0] or null | `null` | Pre-chartered cargo already at sea arriving each period (tonnes); length must match `period_demand_t` |
 
 Response top-level keys:
 
@@ -201,7 +226,12 @@ baseline           # rigid direct-only Panamax comparison plan
 comparison         # statuses, feasibility_unlocked, savings, demurrage delta
 ```
 
-Errors: Pydantic schema/range validation errors return HTTP 422; domain
+`optimizer` schedule rows expose `charter_period`, `arrival_period`,
+`lead_periods`, and `voyage_total_days`; `inventory_trajectory` rows expose
+`scheduled_arrivals_t` and `in_transit_arrivals_t`.
+
+Errors: Pydantic schema/range validation errors return HTTP 422 (including
+negative, non-finite, or length-mismatched `in_transit_arrivals_t`); domain
 `ValueError`s return HTTP 400; a missing processed BDI dataset returns HTTP 500
 with detail `"Processed BDI dataset not found. Run data/clean.py to generate
 data/processed/bdi_clean.csv."` (a missing model artifact is auto-trained).
