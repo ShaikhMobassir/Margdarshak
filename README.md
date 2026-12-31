@@ -418,14 +418,6 @@ The project has two independent entrypoints that share `backend/service.py`:
 2. Go to [share.streamlit.io](https://share.streamlit.io)
 3. Point it at `frontend/streamlit_app.py`
 
-### Alternative: Standalone FastAPI REST API
-
-`backend/app.py` exposes the same `backend/service.py` orchestration layer as a standalone REST API. If you need the REST endpoints separately, deploy it with the `Procfile` (e.g. on Render or Railway).
-
-> **Note:** Free hosting tiers often sleep after inactivity and take 20–30 seconds to wake on first request. Open the link a minute before presenting.
-
----
-
 ## License
 
 This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
