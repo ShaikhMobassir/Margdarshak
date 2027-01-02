@@ -211,7 +211,7 @@ def main():
             max_value=365,
             value=st.session_state.get("horizon_days", 90),
             step=7,
-            help="Forward projection window in calendar days",
+            help="Forward projection window in trading days",
             key="sb_horizon",
         )
         run_query = st.button(
@@ -259,7 +259,9 @@ def main():
                 }
             except FileNotFoundError as exc:
                 st.error(
-                    f"Model not found: {exc}. Please run train_model.py first."
+                    f"Required data file not found: {exc}. If processed BDI "
+                    "data is missing, run data/clean.py or "
+                    "data/refresh_bdi.py to regenerate it."
                 )
                 return
             except Exception as exc:

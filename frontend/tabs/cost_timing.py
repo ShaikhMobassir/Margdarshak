@@ -18,6 +18,7 @@ def _render_timing_card(market_timing, horizon_days):
         return
 
     mt_verdict = market_timing.get("verdict", "MONITOR")
+    mt_reason_code = market_timing.get("reason_code", "")
     mt_start = market_timing.get("recommended_window_start", "N/A")
     mt_end = market_timing.get("recommended_window_end", "N/A")
     mt_rate = market_timing.get("expected_avg_rate")
@@ -45,7 +46,7 @@ def _render_timing_card(market_timing, horizon_days):
             )
         diff_text = "Withheld"
         diff_color = "#DC2626"
-    elif mt_verdict == "NO_TIMING_EDGE":
+    elif mt_reason_code == "NO_TIMING_EDGE":
         timing_cls = "no-timing-edge"
         badge_text = "NO TIMING EDGE"
         accent_color = "#64748B"
@@ -112,7 +113,7 @@ def _render_timing_card(market_timing, horizon_days):
     conf_value = (
         float(mt_conf) if isinstance(mt_conf, (int, float)) else 0.0
     )
-    if conf_value < 25.0:
+    if conf_value < 20.0:
         conf_tier = "High confidence"
     elif conf_value < 50.0:
         conf_tier = "Moderate confidence"
@@ -270,7 +271,7 @@ def render_cost_timing_tab(
         if (
             market_timing
             and market_timing.get("recommended_window_start")
-            and market_timing.get("verdict")
+            and market_timing.get("reason_code")
             not in {"STALE_DATA", "NO_TIMING_EDGE"}
         ):
             w_start = market_timing["recommended_window_start"]
@@ -497,7 +498,7 @@ def render_cost_timing_tab(
             {
                 "Vessel Class": v_class,
                 "Capacity Range": f"{v.get('dwt_min', 0):,} – {v.get('dwt_max', 0):,} DWT",
-                "Baltic Sub-Index": sub_idx,
+                "Composite BDI Index": sub_idx,
                 "Freight Rate ($/t)": _format_usd_or_na(r_per_t, suffix="/t"),
                 "Daily Charter Rate": _format_usd_or_na(
                     day_rate, decimals=0, suffix="/day"

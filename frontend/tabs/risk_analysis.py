@@ -88,10 +88,17 @@ def render_risk_analysis_tab(data):
         card_cls = "low"
         spark_color = "#0D9488"
 
-    vol_spark_vals = [d["volatility_pct"] for d in daily_vol]
-    spark_svg = make_sparkline_svg(
-        vol_spark_vals, width=120, height=24, color=spark_color
-    )
+    forecast_spark_vals = [
+        float(point["yhat"])
+        for point in (forecast or [])
+        if isinstance(point, dict) and point.get("yhat") is not None
+    ]
+    if forecast_spark_vals:
+        spark_svg = make_sparkline_svg(
+            forecast_spark_vals, width=120, height=24, color=spark_color
+        )
+    else:
+        spark_svg = ""
 
     headline_title = (
         f"COMPOSITE RISK VERDICT: {display_tier.upper()} RISK ({composite_score:.1f}/100)"
@@ -452,7 +459,7 @@ def render_risk_analysis_tab(data):
                 st.markdown(
                     f"""
                     <div class="custom-callout info">
-                        <strong>DOWNWARD RATE MOMENTUM (COA ADVISORY):</strong> {f_msg}
+                        <strong>DOWNWARD RATE MOMENTUM (SPOT ADVISORY):</strong> {f_msg}
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -461,7 +468,7 @@ def render_risk_analysis_tab(data):
                 st.markdown(
                     f"""
                     <div class="custom-callout info">
-                        <strong>UPWARD RATE MOMENTUM (SPOT ADVISORY):</strong> {f_msg}
+                        <strong>UPWARD RATE MOMENTUM (COA ADVISORY):</strong> {f_msg}
                     </div>
                     """,
                     unsafe_allow_html=True,
