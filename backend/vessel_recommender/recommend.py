@@ -191,7 +191,13 @@ VESSEL_CLASS_TO_INDEX = {
 }
 
 
-def recommend_vessel(cargo_qty_tonnes, origin_port, dest_port, rate_lookup_usd_per_day):
+def recommend_vessel(
+    cargo_qty_tonnes,
+    origin_port,
+    dest_port,
+    rate_lookup_usd_per_day=None,
+    rate_lookup=None,
+):
     """
     Recommend vessels for a given international cargo route using voyage economics.
 
@@ -199,14 +205,22 @@ def recommend_vessel(cargo_qty_tonnes, origin_port, dest_port, rate_lookup_usd_p
         cargo_qty_tonnes: Amount of cargo in tonnes
         origin_port: Name of overseas origin port (from origin_ports.json)
         dest_port: Name of Indian East Coast destination port (from ports.json)
-        rate_lookup_usd_per_day: Dict mapping vessel class (lowercase) to an explicit USD/day charter rate,
-                     e.g. {"capesize": 39.83, "panamax": 33.46, "supramax": 30.27,
-                           "handysize": 27.08, "bdi": 31.86}
+        rate_lookup_usd_per_day: Optional dict mapping vessel class (lowercase)
+                     to an explicit USD/day charter rate, e.g.
+                     {"capesize": 39.83, "panamax": 33.46,
+                      "supramax": 30.27, "handysize": 27.08, "bdi": 31.86}.
+                     When omitted/None, timing/feasibility still resolve and
+                     cost fields remain None instead of raising.
 
     Returns:
         List of dicts, feasible vessels sorted by ascending cost first,
         then infeasible vessels.
     """
+    if rate_lookup_usd_per_day is None and rate_lookup is not None:
+        rate_lookup_usd_per_day = rate_lookup
+    if rate_lookup_usd_per_day is None:
+        rate_lookup_usd_per_day = {}
+
     vessel_specs, origin_ports_data, dest_ports_data = load_reference_data()
     routes_data = load_routes_data()
 
@@ -348,6 +362,10 @@ def recommend_vessel(cargo_qty_tonnes, origin_port, dest_port, rate_lookup_usd_p
     infeasible_vessels = [r for r in results if not r["feasible"]]
 
     return feasible_vessels + infeasible_vessels
+
+
+# Backwards-compatible plural alias used by some direct callers/tests.
+recommend_vessels = recommend_vessel
 
 
 if __name__ == "__main__":
