@@ -1,0 +1,30 @@
+# Version control and local environments
+.git
+.gitignore
+.venv
+venv
+env
+
+# Python caches and build artifacts
+__pycache__
+**/__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Local model artifacts and clutter
+artifacts/*.pkl
+artifacts/*.meta.json
+.env
+.DS_Store
+*.log
+*.tmp
+*.swp
+.streamlit
+
+# Not needed in the runtime image
+tests
+docs

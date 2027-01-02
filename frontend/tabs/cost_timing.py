@@ -191,7 +191,7 @@ def render_cost_timing_tab(
         rate_usd_per_day = rate_lookup_usd_per_day.get(k)
         if rate_usd_per_day is not None:
             rate_chips.append(
-                f"<strong>{k.upper()}</strong>: ${rate_usd_per_day:.2f}/day"
+                f"<strong>{k.upper()}</strong>: ${rate_usd_per_day:,.2f}/day"
             )
     rate_summary_html = (
         " &nbsp;|&nbsp; ".join(rate_chips) if rate_chips else ""
