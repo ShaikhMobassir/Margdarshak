@@ -111,11 +111,13 @@ class OptimizeRequest(BaseModel):
 
     origin_ports: list[str] = Field(..., min_length=1)
     dest_port: str = Field(..., min_length=1)
-    period_demand_t: list[NonNegativeFloat] = Field(..., min_length=1)
+    period_demand_t: list[NonNegativeFloat] = Field(
+        ..., min_length=1, max_length=24
+    )
     initial_inventory_t: NonNegativeFloat
     safety_stock_t: NonNegativeFloat
     max_inventory_t: NonNegativeFloat
-    trading_days_per_period: int = Field(20, gt=0)
+    trading_days_per_period: int = Field(20, gt=0, le=60)
     risk_aversion_p90: RiskAversionFloat = 0.25
     inventory_holding_usd_per_t_per_period: NonNegativeFloat = 1.5
     max_shipments_per_period: int = Field(2, ge=0)
@@ -125,7 +127,7 @@ class OptimizeRequest(BaseModel):
         default_factory=lambda: ["Panamax"], min_length=1
     )
     scenario_weights: dict[str, NonNegativeFloat] | None = None
-    time_limit_seconds: PositiveFloat = 10.0
+    time_limit_seconds: float = Field(10.0, gt=0, le=60.0)
     enforce_lead_time: bool = Field(
         default=False,
         description="Model ocean voyage transit lag between charter period and arrival period",
@@ -240,12 +242,13 @@ def recommend(
         return recommend_voyage(cargo_qty, origin, destination, horizon_days)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
         raise HTTPException(
             status_code=500,
             detail=(
-                "Processed BDI dataset not found. Run data/clean.py to "
-                "generate data/processed/bdi_clean.csv."
+                f"Required data file not found: {exc}. If the missing file is "
+                "the processed BDI dataset, run data/clean.py to generate "
+                "data/processed/bdi_clean.csv."
             ),
         )
 
@@ -277,11 +280,12 @@ def optimize_procurement(request: OptimizeRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
         raise HTTPException(
             status_code=500,
             detail=(
-                "Processed BDI dataset not found. Run data/clean.py to "
-                "generate data/processed/bdi_clean.csv."
+                f"Required data file not found: {exc}. If the missing file is "
+                "the processed BDI dataset, run data/clean.py to generate "
+                "data/processed/bdi_clean.csv."
             ),
         )

@@ -86,7 +86,7 @@ def get_spanned_months(start_date, horizon_days, end_date=None):
 
     end_dt = _parse_date(end_date) if end_date is not None else None
     if end_dt is None:
-        end_dt = dt + timedelta(days=max(horizon_days, 1))
+        end_dt = dt + timedelta(days=max(horizon_days - 1, 0))
 
     months = []
     curr = dt
