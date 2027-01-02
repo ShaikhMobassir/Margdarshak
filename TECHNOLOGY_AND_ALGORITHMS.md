@@ -40,7 +40,7 @@ flowchart TB
     end
 
     subgraph Optimizer["Stage 3 Optimizer (backend/optimizer/)"]
-        Voyage["Direct + two-port lightening costs"]
+        Voyage["Unified direct + two-port lightening costs (recommend + optimizer)"]
         MILP["OR-Tools CBC deterministic MILP"]
         Scenarios["Single-stage risk-weighted multi-period MILP (p10/p50/p90 bands)"]
     end
@@ -102,7 +102,7 @@ Version ranges are declared in `requirements.txt` rather than duplicated here. T
 
 - The default forecaster is ARIMA via `statsmodels` (`engine="arima"`). No Prophet or CmdStan import is required for the base install.
 - The model produces **80% prediction intervals** (`yhat_lower`, `yhat`, `yhat_upper`) in BDI index points.
-- ARIMA order is selected by a bounded AIC grid search over `(p, 1, q)` with `p, q ∈ {0, 1, 2}`.
+- It is a non-seasonal `ARIMA(p, 1, q)` model: order is selected by a bounded AIC grid search over `(p, 1, q)` with `p, q ∈ {0, 1, 2}`, with no seasonal order or terms. It captures short-run autoregressive/integrated dynamics rather than explicitly learning cyclical or seasonal patterns.
 - A 45-trading-day fixed-origin holdout is evaluated against naive last-value persistence and recorded in `artifacts/model_bdi.meta.json`.
 - After evaluation, the final model is refit on the full clean BDI series. Forecast dates are strictly after the last observation and contain trading days only.
 - **Fresh-clone fallback:** if `artifacts/model_bdi.pkl` is missing, `get_forecast()` auto-trains and saves the default ARIMA model from `data/processed/bdi_clean.csv`. A missing processed CSV raises `FileNotFoundError`; the missing artifact is not supplied in git.
@@ -151,13 +151,14 @@ python -m data.refresh_bdi --fetch
 - Route distances are precomputed with the `searoute` library and cached in `data/reference/routes.json`.
 - Runtime recommendation logic reads cached sea-lane distances; it does **not** use raw Haversine great-circle distances or an ad hoc impedance multiplier.
 - `scripts/generate_routes.py` is the development-time regeneration path. `searoute` is allowed only in `requirements-dev.txt`.
-- Sea transit days use:
+- **Depth-agnostic routing limitation:** `searoute` does not model vessel draft or chokepoint depths. Cached Newcastle (Australia) → East Coast India routes transit Torres Strait (~12.5 m draft limit), whereas fully laden Panamax/Capesize vessels would route south around Australia (~9% longer). Cached distances are used without per-class rerouting; endpoint port feasibility checks still enforce draft/LOA/beam/DWT limits.
+- Sea transit days use per-class service speeds from `optimizer_assumptions.json` (Handysize `12.0`, Supramax `12.5`, Panamax `12.5`, Capesize `12.0` knots):
 
 ```text
-sea_days = cached_route_distance_nm / (service_speed_knots * 24)
+sea_days = cached_route_distance_nm / (class_service_speed_knots * 24)
 ```
 
-Turnaround time combines sea days, loading/discharge berth days from cargo quantity and handling rates, and estimated congestion days. Voyage economics uses daily charter hire/TCE and voyage cycle days rather than a flat freight-rate guess. Tab 1 supports an optional custom daily TCE quote override (`User TCE + Scenario Ops`) alongside modeled economics.
+Turnaround time combines sea days, loading/discharge berth days from cargo quantity and handling rates, and estimated congestion days. The shared `/api/recommend` and `recommend_voyage()` path uses `backend/optimizer/voyage_model.py` and `data/reference/optimizer_assumptions.json` to compute daily charter rates, estimated freight `$/t`, total costs, and per-class sea/voyage days. It ranks feasible classes by ascending estimated `total_cost` (infeasible classes follow) and tags each vessel row and metadata with `cost_basis: "bdi_calibrated_scenario_assumptions_unverified"`; metadata also exposes `scenario_cost_basis: "scenario_assumptions_unverified"`, `rate_source`, and `assumptions_source`. These are modeled assumption-based estimates, not live broker quotes or Baltic sub-indices. The lower-level `recommend_vessel` helper still accepts an optional rate lookup; when omitted, timing/feasibility still resolve and cost fields remain `None`. Tab 1 supports an optional custom daily TCE quote override (`User TCE + Scenario Ops`) alongside modeled economics.
 
 ### 4.2 Physical port constraints
 
@@ -170,6 +171,8 @@ Vessel feasibility is filtered deterministically against:
 - cargo quantity and vessel class constrained by verified port **max vessel DWT ceilings**.
 
 Port data records whether DWT/draft/LOA are verified. Destination-port max DWT ceilings are verified for all six East Coast ports; Paradip, Visakhapatnam, Gangavaram, and Dhamra have verified berth drafts, while Gopalpur and Haldia draft figures are provisional. Beam limits, cargo-handling rates, and congestion durations are illustrative estimates and are disclosed as such. Unverified origin-port fields remain marked unverified in reference JSON.
+
+**Partial-load draft screening:** `_loaded_draft_m()` linearly interpolates between ballast draft and full-load draft for classes with `ballast_draft_m` (Handysize 5.0m→10.0m; Capesize 8.0m→18.0m), scaled by `min(max(cargo_qty_tonnes / dwt_max, 0), 1)` and capped at full-load draft. Supramax and Panamax have no ballast draft in `vessel_specs.json` and always use their full-load reference drafts. This is a deterministic screening approximation, not hydrostatic or trim analysis: reduced-cargo Capesize parcels can pass draft checks at draft-limited ports when the interpolated draft fits, while LOA, beam, port max-vessel-DWT ceilings, and class cargo bounds still apply. In two-port lightening leg 2, the remaining parcel uses the same draft interpolation without enforcing the class minimum-cargo (`dwt_min`) bound; LOA/beam/DWT checks remain.
 
 ### 4.3 R7 unit integrity
 
@@ -208,16 +211,18 @@ The stale-data guard is implemented through `get_data_freshness()`; timing verdi
 
 ### 6.1 Unverified scenario cost model
 
-All Stage 3 USD assumptions live in `data/reference/optimizer_assumptions.json`, with `source`, `source_date`, and `verified: false` for the current scenario set. Responses carry:
+All Stage 3 USD assumptions live in `data/reference/optimizer_assumptions.json`, with `source`, `source_date`, and `verified: false` for the current scenario set. Stage 3 `/api/optimize` responses carry:
 
 ```json
 {"cost_basis": "scenario_assumptions_unverified"}
 ```
 
+The shared `/api/recommend` / `recommend_voyage()` path uses the same assumptions and tags outputs with `bdi_calibrated_scenario_assumptions_unverified` plus explicit provenance metadata (Section 4.1).
+
 The voyage model (`backend/optimizer/voyage_model.py`) covers:
 
-- **Direct voyages:** class TCE = BDI × blended TCE factor × class factor; sea days from cached route distance; loading/discharge days from handling rates; congestion days; charter hire on sea + port days; demurrage on congestion days only; bunker on sea and port+congestion days; origin/destination port call costs. Congestion is not double-counted.
-- **Two-port lightening:** origin → primary deep-water port with full cargo, then primary port → shallow destination with remaining cargo after lightening. It adds the second sea leg, intermediate handling, all three port calls/congestion, and a lightening handling charge. Seeded lightening fractions are 0.25, 0.35, and 0.50; examples include Dhamra → Haldia and Dhamra → Paradip. Remaining-parcel feasibility uses the existing draft/port rules.
+- **Direct voyages:** class TCE = BDI × blended TCE factor × class factor; sea days from cached route distance and per-class service speed (12.0–12.5 knots); loading/discharge days from handling rates; congestion days; charter hire on sea + port days; demurrage on congestion days only; bunker on sea and port+congestion days; origin/destination port call costs. Congestion is not double-counted. Cached `searoute` distances are depth-agnostic (Section 4.1).
+- **Two-port lightening:** origin → primary deep-water port with full cargo, then primary port → shallow destination with remaining cargo after lightening. It adds the second sea leg, intermediate handling, all three port calls/congestion, and a lightening handling charge. Seeded lightening fractions are 0.25, 0.35, and 0.50; examples include Dhamra → Haldia and Dhamra → Paradip. Leg 1 checks full-cargo feasibility; remaining-parcel feasibility on leg 2 uses partial-load draft interpolation where `ballast_draft_m` exists (Handysize/Capesize; Supramax/Panamax use full-load draft) and port LOA/beam/DWT checks without enforcing the class minimum-cargo `dwt_min` bound. Onward transport cost/time for the lightened cargo is not separately modeled, and the optimizer credits the full loaded tonnage as delivered in the arrival period.
 
 ### 6.2 Deterministic CBC MILP
 
@@ -237,7 +242,7 @@ The voyage model (`backend/optimizer/voyage_model.py`) covers:
 (1 - risk_aversion_p90) * E[cost] + risk_aversion_p90 * cost_p90
 ```
 
-Because voyage cost is linear in BDI, minimizing this weighted objective is equivalent to optimizing against a risk-weighted BDI rate, while the result still reports full p10/p50/p90 scenario costs.
+Because voyage cost is linear in BDI, minimizing this weighted objective is equivalent to optimizing against a risk-weighted BDI rate, while the result still reports full p10/p50/p90 scenario costs. For two-port lightening options, `voyage_total_days` covers both sea legs plus all port/congestion days, but the full loaded cargo is credited in the arrival period; onward transport of the lightened portion is not separately modeled.
 
 `compare_optimizer_vs_baseline(...)` compares the full lightening-enabled plan against a rigid direct-only Panamax baseline. It reports statuses, `feasibility_unlocked` when only the optimizer solves, expected/p90 savings only when both solve, and demurrage delta; unavailable metrics are null/`N/A`.
 
@@ -247,6 +252,8 @@ The CLI `python -m backend.optimizer.scenarios` reproduces:
 
 - **Paradip:** optimizer OPTIMAL, expected cost **$3,467,991.02**, p90 **$4,013,490.17**; rigid direct-only Panamax baseline OPTIMAL, expected **$3,817,497.53**, p90 **$4,413,596.60**. The **9.16%** expected cost difference (**$349,506.51**) is a **controlled scenario ablation against that rigid baseline under unverified assumptions**, not an audited real-world saving.
 - **Haldia:** optimizer OPTIMAL using one Handysize two-port lightening voyage per period via Dhamra; expected cost **$3,086,558.53**, p90 **$3,580,236.35**; rigid Panamax baseline INFEASIBLE → `FEASIBILITY UNLOCKED`; savings/demurrage delta are `N/A`.
+
+These headline benchmarks are sensitive to the BDI-calibrated cost assumptions, DWT class boundaries (including the overlapping Panamax/Capesize ranges and parcel-grid boundaries), and delivered tonnage normalization (full loaded tons credited on arrival); changing those inputs can materially alter the comparison.
 
 ### 6.5 API and UI integration
 
@@ -268,10 +275,10 @@ margdarshak/
 │   │   ├── train_model.py           # ARIMA default; lazy Prophet opt-in
 │   │   ├── validate.py              # Holdout validation and metrics
 │   │   └── benchmark.py             # Stage 2 walk-forward benchmark
-│   ├── vessel_recommender/recommend.py  # Feasibility, cached routes, voyage economics
+│   ├── vessel_recommender/recommend.py  # Feasibility, cached routes, recommendation entry
 │   ├── rules/                       # Risk flags, seasonal/FX/idle/composite, market timing
 │   └── optimizer/
-│       ├── voyage_model.py          # Direct + two-port lightening costs
+│       ├── voyage_model.py          # Unified direct/lightening costs (recommend + optimizer)
 │       ├── milp_solver.py           # Deterministic CBC MILP
 │       └── scenarios.py             # Single-stage risk-weighted p10/p50/p90 comparison
 ├── data/
@@ -302,8 +309,9 @@ margdarshak/
 
 ## 8. Operational Limitations
 
-1. **Forecast accuracy and calibration:** ARIMA is not universally better than Naive; see the six-horizon table above. Forecasts are BDI composite index points, not guaranteed fixture quotes.
+1. **Forecast accuracy and calibration:** non-seasonal ARIMA does not explicitly model cyclical/seasonal patterns and is not universally better than Naive; see the six-horizon table above. Forecasts are BDI composite index points, not guaranteed fixture quotes.
 2. **Freshness:** historical BDI can go stale. The 7-day guard and `STALE_DATA` verdict are safety disclosures, not live market feeds. Use `refresh_bdi.py` before operational reliance.
-3. **Unverified port and cost data:** beam, handling rates, congestion, and all Stage 3 USD assumptions are illustrative/unverified; origin-port fields and some drafts are provisional. Cost comparisons are scenario ablations, not audited savings.
+3. **Unverified port and cost data:** beam, handling rates, congestion, recommendation rates, and all Stage 3 USD assumptions are illustrative/unverified; origin-port fields and some drafts are provisional. Cost comparisons are scenario ablations, not audited savings, and are sensitive to BDI-calibrated assumptions, DWT class boundaries, and delivered tonnage normalization.
 4. **Optional Prophet toolchain:** `requirements-optional.txt` may require compiling CmdStan and is intentionally excluded from base install/CI.
 5. **No database:** reference JSON, cached routes, and serialized model artifacts are the persistence layer; this is appropriate for read-mostly decision support at this scope.
+6. **Depth-agnostic routing and lightening boundary:** cached `searoute` distances do not model draft/chokepoint depth (e.g., Newcastle → East Coast India via Torres Strait ~12.5 m draft limit vs. fully laden south-around-Australia route ~9% longer). Two-port lightening does not separately model onward transport cost/time for lightened cargo and credits full loaded tonnage in the arrival period.

@@ -20,6 +20,114 @@ from backend.rules.risk_flags import compute_risk_flags
 from backend.rules.seasonal_risk import compute_seasonal_risk
 
 
+RECOMMEND_COST_BASIS = "bdi_calibrated_scenario_assumptions_unverified"
+RECOMMEND_RATE_SOURCE = (
+    "BDI-calibrated assumption-based estimates from "
+    "data/reference/optimizer_assumptions.json; not live charter quotes "
+    "or Baltic sub-indices"
+)
+
+
+def _assumption_float(entry):
+    if isinstance(entry, dict) and "value" in entry:
+        return float(entry["value"])
+    return float(entry)
+
+
+def _apply_voyage_model_estimates(
+    vessel_recommendations,
+    cargo_qty_tonnes,
+    origin,
+    destination,
+    avg_bdi,
+    assumptions,
+):
+    """Unify recommendation economics with the optimizer voyage model."""
+    for vessel in vessel_recommendations:
+        vessel_class = vessel["vessel_class"]
+        class_defaults = assumptions["class_operating_defaults"][vessel_class]
+        speed_knots = _assumption_float(class_defaults["speed_knots"])
+        vessel["speed_knots"] = speed_knots
+        vessel["cost_basis"] = RECOMMEND_COST_BASIS
+        vessel["rate_source"] = RECOMMEND_RATE_SOURCE
+
+        estimate = _voyage_model.estimate_direct_voyage(
+            origin,
+            destination,
+            vessel_class,
+            cargo_qty_tonnes,
+            avg_bdi,
+            assumptions,
+        )
+        if estimate.get("distance_nm") is not None:
+            vessel["distance_nm"] = estimate["distance_nm"]
+
+        if estimate["feasible"]:
+            vessel["sea_days"] = round(estimate["sea_days"], 1)
+            vessel["voyage_days"] = round(estimate["sea_days"], 1)
+            vessel["load_days"] = round(estimate["load_days"], 1)
+            vessel["discharge_days"] = round(estimate["discharge_days"], 1)
+            vessel["berth_days"] = round(estimate["port_days"], 1)
+            vessel["congestion_days"] = round(
+                estimate["congestion_days"], 1
+            )
+            vessel["total_voyage_days"] = round(estimate["total_days"], 1)
+            vessel["daily_charter_rate"] = round(
+                estimate["tce_usd_per_day"], 2
+            )
+            vessel["total_cost"] = round(estimate["total_cost_usd"], 2)
+            vessel["rate_per_tonne"] = round(
+                estimate["landed_freight_usd_per_t"], 2
+            )
+        else:
+            vessel["daily_charter_rate"] = None
+            vessel["total_cost"] = None
+            vessel["rate_per_tonne"] = None
+            for day_field in (
+                "load_days",
+                "discharge_days",
+                "berth_days",
+                "congestion_days",
+            ):
+                if vessel.get(day_field) is not None:
+                    vessel[day_field] = round(
+                        float(vessel[day_field]), 1
+                    )
+            adjusted_distance_nm = vessel.get("adjusted_distance_nm")
+            if adjusted_distance_nm is not None and speed_knots:
+                vessel["sea_days"] = round(
+                    adjusted_distance_nm / (speed_knots * 24.0), 1
+                )
+                vessel["voyage_days"] = vessel["sea_days"]
+            else:
+                if vessel.get("sea_days") is not None:
+                    vessel["sea_days"] = round(
+                        float(vessel["sea_days"]), 1
+                    )
+                if vessel.get("voyage_days") is not None:
+                    vessel["voyage_days"] = round(
+                        float(vessel["voyage_days"]), 1
+                    )
+            vessel["total_voyage_days"] = round(
+                float(vessel.get("sea_days") or 0.0)
+                + float(vessel.get("berth_days") or 0.0)
+                + float(vessel.get("congestion_days") or 0.0),
+                1,
+            )
+
+    feasible_vessels = sorted(
+        [v for v in vessel_recommendations if v["feasible"]],
+        key=lambda v: (
+            v["total_cost"] is None,
+            v["total_cost"] if v["total_cost"] is not None else float("inf"),
+        ),
+    )
+    infeasible_vessels = [
+        v for v in vessel_recommendations if not v["feasible"]
+    ]
+    return feasible_vessels + infeasible_vessels
+
+
 def _load_historical_bdi():
     """Load observed BDI prices oldest-to-newest from the processed CSV."""
     data_path = getattr(_forecast, "DATA_PATH", None)
@@ -207,9 +315,10 @@ def recommend_voyage(
     forecast_data = get_forecast("bdi", horizon_days)
     data_freshness = _forecast.get_data_freshness()
 
-    # Step 2: Build per-vessel-class rate lookup. Index forecasts are not
-    # charter rates; USD/day economics stay unavailable until an explicit
-    # quote is supplied.
+    # Step 2: Build per-vessel-class BDI-calibrated assumption rate lookup
+    # via the optimizer voyage model (single source of truth for costs and
+    # per-class speeds).
+    assumptions = _voyage_model.load_optimizer_assumptions()
     sub_index_map = {
         "capesize": "bci",
         "panamax": "bpi",
@@ -217,7 +326,13 @@ def recommend_voyage(
         "handysize": "bhsi",
     }
     avg_bdi = sum(point["yhat"] for point in forecast_data) / len(forecast_data)
-    rate_lookup_usd_per_day = {"bdi": None}
+    avg_bdi_calibrated = round(avg_bdi, 2)
+    bdi_tce_factor = _assumption_float(
+        assumptions["bdi_to_blended_tce_usd_per_day_factor"]
+    )
+    rate_lookup_usd_per_day = {
+        "bdi": round(avg_bdi_calibrated * bdi_tce_factor, 2),
+    }
     sub_index_rates = {}
 
     for vessel_class, index_name in sub_index_map.items():
@@ -226,18 +341,33 @@ def recommend_voyage(
             avg_sub = sum(point["yhat"] for point in sub_forecast) / len(
                 sub_forecast
             )
-            rate_lookup_usd_per_day[vessel_class] = None
             sub_index_rates[index_name.upper()] = round(avg_sub, 2)
         except FileNotFoundError:
-            rate_lookup_usd_per_day[vessel_class] = None
             sub_index_rates[index_name.upper()] = None
 
-    # Step 3: Vessel recommendation (with explicit USD/day rate inputs).
+    for vessel_class in ("Handysize", "Supramax", "Panamax", "Capesize"):
+        rate_lookup_usd_per_day[vessel_class.lower()] = round(
+            _voyage_model.bdi_to_class_tce_usd_per_day(
+                avg_bdi_calibrated, vessel_class, assumptions
+            )["tce_usd_per_day"],
+            2,
+        )
+
+    # Step 3: Vessel recommendation using the unified voyage_model costs,
+    # speeds, and transit durations.
     vessel_recommendations = recommend_vessel(
         cargo_qty_tonnes,
         origin,
         destination,
         rate_lookup_usd_per_day,
+    )
+    vessel_recommendations = _apply_voyage_model_estimates(
+        vessel_recommendations,
+        cargo_qty_tonnes,
+        origin,
+        destination,
+        avg_bdi_calibrated,
+        assumptions,
     )
 
     # Step 4: Idle-time flags for the top feasible vessel, if any.
@@ -326,8 +456,15 @@ def recommend_voyage(
         "data_source": "synthetic" if using_synthetic else "real",
         "forecast_engine": forecast_engine,
         "horizon_days": horizon_days,
-        "avg_bdi_forecast": round(avg_bdi, 2),
+        "avg_bdi_forecast": avg_bdi_calibrated,
         "rate_lookup": rate_lookup_usd_per_day,
+        "cost_basis": RECOMMEND_COST_BASIS,
+        "cost_basis_label": (
+            "BDI-Calibrated Assumption Estimate (Unverified, not live quotes)"
+        ),
+        "scenario_cost_basis": _voyage_model.COST_BASIS,
+        "rate_source": RECOMMEND_RATE_SOURCE,
+        "assumptions_source": "data/reference/optimizer_assumptions.json",
         "sub_index_averages": sub_index_rates,
         "route_type": "international",
         "origin_country": origin_ports[origin].get("country", "Unknown"),
@@ -338,7 +475,7 @@ def recommend_voyage(
         "route_adjustment_factor": first_vessel.get(
             "adjustment_factor", 1.10
         ),
-        "route_speed_knots": first_vessel.get("speed_knots", 13.0),
+        "route_speed_knots": first_vessel.get("speed_knots"),
         "route_sea_days": first_vessel.get("sea_days"),
         "berth_days": first_vessel.get("berth_days"),
         "congestion_days": first_vessel.get("congestion_days"),

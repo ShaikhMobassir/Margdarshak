@@ -205,7 +205,7 @@ def render_cost_timing_tab(
         st.markdown(
             f"""
         <div style="background: var(--secondary-background-color, rgba(13, 148, 136, 0.08)); border: 1px solid rgba(148, 163, 184, 0.25); border-left: 4px solid #0D9488; padding: 8px 14px; margin-bottom: 14px; font-size: 0.82rem; color: var(--text-color, inherit);">
-            <strong>CURRENT MARKET BENCHMARK RATES:</strong> &nbsp;{rate_summary_html}
+            <strong>BDI-CALIBRATED ASSUMPTION DAILY RATES (ESTIMATES — NOT LIVE CHARTER QUOTES OR BALTIC SUB-INDICES):</strong> &nbsp;{rate_summary_html}
         </div>
         """,
             unsafe_allow_html=True,
@@ -526,6 +526,7 @@ def render_cost_timing_tab(
 
     route_dist = meta.get("route_distance_nm")
     adj_dist = meta.get("route_adjusted_distance_nm")
+    route_speed_knots = meta.get("route_speed_knots")
     sea_days = meta.get("route_sea_days")
     berth_days = meta.get("berth_days")
     cong_days = meta.get("congestion_days")
@@ -557,7 +558,7 @@ def render_cost_timing_tab(
                 <div class="metric-box">
                     <div class="metric-label">Sailing Duration</div>
                     <div class="metric-value">{sea_days} <span style="font-size: 0.85rem; font-weight: 500; color: var(--text-color, #94A3B8); opacity: 0.8;">days</span></div>
-                    <div class="metric-subtext">Laden transit @ 13.0 knots</div>
+                    <div class="metric-subtext">{f"Laden transit @ {float(route_speed_knots):.1f} knots" if isinstance(route_speed_knots, (int, float)) else "Laden transit @ per-class assumed speed"}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,

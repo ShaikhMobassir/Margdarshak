@@ -9,11 +9,17 @@ and a risk-aware cost comparison against a rigid direct-only Panamax baseline.
 All USD figures are **scenario assumptions**, not verified market quotes.
 Every numeric assumption in `data/reference/optimizer_assumptions.json` carries
 `source`, `source_date`, and `verified` provenance metadata, with `verified:
-false` for the current assumption set. API and service responses expose:
+false` for the current assumption set. Stage 3 `/api/optimize` responses expose:
 
 ```json
 {"cost_basis": "scenario_assumptions_unverified"}
 ```
+
+The shared recommendation path (`GET /api/recommend` /
+`backend.service.recommend_voyage()`) uses the same voyage model and
+assumptions, and tags outputs with
+`cost_basis: "bdi_calibrated_scenario_assumptions_unverified"` plus explicit
+`rate_source` / `assumptions_source` provenance (see S3.1a and S3.4).
 
 Scenario BDI freight-rate uncertainty uses the Stage 2 ARIMA 80% prediction intervals:
 `yhat_lower` → `p10`, `yhat` → `p50`, and `yhat_upper` → `p90`, aggregated as
@@ -32,7 +38,9 @@ For each origin, destination, vessel class, cargo parcel, and BDI level:
 - Class TCE (`USD/day`) = `BDI * bdi_to_blended_tce_usd_per_day_factor * class_tce_factor`.
   The default factor is `10.0`; class factors are Handysize `0.85`,
   Supramax `0.95`, Panamax `1.05`, and Capesize `1.25`.
-- Sea days = cached maritime route distance (nm) / (`speed_knots * 24`).
+- Sea days = cached maritime route distance (nm) / (`speed_knots * 24`), using
+  per-class service speeds from `optimizer_assumptions.json`: Handysize `12.0`,
+  Supramax `12.5`, Panamax `12.5`, and Capesize `12.0` knots.
 - Port days = loading days at origin + discharge days at destination, using
   port/class cargo-handling rates.
 - Congestion days = expected congestion at origin + destination.
@@ -47,6 +55,13 @@ Congestion is not double counted: charter hire covers sea and port days,
 demurrage covers congestion days only, and port bunker consumption covers
 port + congestion days.
 
+**Cached-route limitation:** distances come from depth-agnostic `searoute`
+values in `data/reference/routes.json`. For example, Newcastle (Australia) →
+East Coast India routes transit Torres Strait (~12.5 m draft limit), whereas
+fully laden Panamax/Capesize vessels would route south around Australia (~9%
+longer). The optimizer does not reroute cached distances by vessel class;
+endpoint port feasibility checks still apply draft/LOA/beam/DWT limits.
+
 ### Two-port lightening
 
 A lightening voyage splits delivery into two sea legs:
@@ -56,10 +71,13 @@ A lightening voyage splits delivery into two sea legs:
    remaining cargo after lightening.
 
 Remaining cargo = total cargo − lightened cargo. Candidate lightening
-fractions are seeded at `0.25`, `0.35`, and `0.50`. Feasibility of the
-remaining parcel at the final shallow port is checked through the existing
-vessel-draft feasibility rules; configured deep-to-shallow pairs include
-Dhamra → Haldia and Dhamra → Paradip.
+fractions are seeded at `0.25`, `0.35`, and `0.50`. Leg 1 checks full-cargo
+feasibility; leg 2 checks the remaining parcel using `_loaded_draft_m()`
+partial-load draft interpolation where `ballast_draft_m` exists
+(Handysize/Capesize; Supramax/Panamax use full-load drafts), and enforces
+LOA/beam/DWT checks without applying the class minimum-cargo (`dwt_min`) bound
+to the part parcel. Configured deep-to-shallow pairs include Dhamra → Haldia
+and Dhamra → Paradip.
 
 The voyage cost adds the second sea leg, intermediate discharge handling, all
 three port calls, congestion across all three ports, and a lightening handling
@@ -67,6 +85,28 @@ charge of `lightened_cargo_t * lightening_handling_usd_per_t` (default `2.5`
 USD/t). Charter hire still covers only sea + port days, demurrage covers only
 congestion days, and bunker covers port + congestion days, so the two-port
 voyage avoids double counting as well.
+
+**Two-port model boundary:** The model does not separately model onward
+transport cost or time for the lightened cargo beyond the primary deep-water
+port, and the optimizer credits the full loaded cargo tonnage as delivered in
+the arrival period.
+
+### S3.1a Shared recommendation economics (`/api/recommend`, `recommend_voyage()`)
+
+`backend/service.py:recommend_voyage()` uses `estimate_direct_voyage()` with
+`data/reference/optimizer_assumptions.json` to populate per-class service
+speeds, sea/voyage/port days, BDI-calibrated daily charter rates, estimated
+freight `$/t`, and total costs for `GET /api/recommend`. Feasible vessel
+classes are ranked by ascending estimated `total_cost` (missing-cost feasible
+entries last), with infeasible classes after them. Each vessel row and the
+top-level metadata carry `cost_basis:
+"bdi_calibrated_scenario_assumptions_unverified"`; metadata also exposes
+`scenario_cost_basis: "scenario_assumptions_unverified"`, `rate_source`,
+`assumptions_source`, and a populated `rate_lookup`. These are modeled
+assumption-based estimates, not live broker quotes or Baltic sub-indices.
+Numeric day fields are rounded to 1 decimal and monetary fields to 2 decimals.
+Direct `recommend_vessel(..., rate_lookup=None)` calls retain a no-cost
+fallback while still resolving timing and feasibility.
 
 ---
 
@@ -102,8 +142,9 @@ Constraints:
   sum_k shipments_{k,p} <= max_shipments_per_period
   ```
 
-For a two-port lightening option, the full loaded cargo enters inventory; the
-lightened/remaining split applies to the voyage legs and costs.
+For a two-port lightening option, the full loaded cargo enters inventory in the
+arrival period; the lightened/remaining split applies to the voyage legs and
+costs. Onward transport for the lightened cargo is not separately modeled.
 
 Objective:
 
@@ -152,6 +193,11 @@ demand must be covered by initial inventory plus in-transit cargo; otherwise
 the MILP is `INFEASIBLE`. The service response `inputs` echoes
 `enforce_lead_time` and `in_transit_arrivals_t` (defaulting to
 `[0.0] * len(period_demand_t)` when omitted).
+
+For two-port lightening options, `voyage_total_days` covers both sea legs plus
+all port/congestion days, but the full loaded tonnage is still credited in the
+arrival period; onward transport of the lightened parcel is not separately
+modeled.
 
 For each scenario `s`:
 
@@ -236,6 +282,21 @@ negative, non-finite, or length-mismatched `in_transit_arrivals_t`); domain
 with detail `"Processed BDI dataset not found. Run data/clean.py to generate
 data/processed/bdi_clean.csv."` (a missing model artifact is auto-trained).
 
+### `GET /api/recommend`
+
+`GET /api/recommend` (and `backend.service.recommend_voyage()`) returns
+`forecast`, `vessel_recommendations`, `risk_analysis`, `risk_flags`,
+`idle_time_flags`, `market_timing`, and `metadata`. Feasible vessel rows are
+ranked by ascending estimated `total_cost`, with infeasible rows after them.
+Daily charter rates, freight `$/t`, total costs, and per-class transit days are
+computed through `backend/optimizer/voyage_model.py` using BDI-calibrated
+assumptions from `data/reference/optimizer_assumptions.json`. Each vessel row
+and `metadata` carry
+`cost_basis: "bdi_calibrated_scenario_assumptions_unverified"`; `metadata` also
+exposes `scenario_cost_basis: "scenario_assumptions_unverified"`, `rate_source`,
+`assumptions_source`, `rate_lookup`, and `route_speed_knots`. These are modeled
+assumption-based estimates, not live charter quotes or Baltic sub-indices.
+
 ---
 
 ## Stage 3 CLI Benchmark
@@ -254,6 +315,13 @@ ARIMA forecast into three 20-day periods:
 | 0 | 2026-09-02 to 2026-09-29 | 2663.88 | 3102.99 | 3542.10 |
 | 1 | 2026-09-30 to 2026-10-27 | 2232.22 | 3099.76 | 3967.29 |
 | 2 | 2026-10-28 to 2026-11-24 | 1961.42 | 3099.76 | 4238.10 |
+
+**Benchmark caveat:** The headline savings below are controlled scenario
+ablations under unverified assumptions, not audited real-world savings. They
+are sensitive to the BDI-calibrated cost assumptions, DWT class boundaries
+(including the overlapping Panamax/Capesize ranges and parcel-grid boundaries),
+and delivered tonnage normalization (full loaded tonnage credited in the
+arrival period); changing these inputs can materially alter the deltas.
 
 Both cases use origin Newcastle, initial inventory 10,000 MT, safety stock
 5,000 MT, `risk_aversion_p90=0.25`, and max 2 shipments per period.

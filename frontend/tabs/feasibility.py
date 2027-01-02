@@ -283,6 +283,12 @@ def _format_draft_m(value):
     return text
 
 
+def _format_usd_estimate(value, suffix="", decimals=0):
+    if value is None:
+        return "N/A"
+    return f"${float(value):,.{decimals}f}{suffix}"
+
+
 def _parcel_below_min_vessel_capacity(vessels, cargo_qty):
     dwt_min_values = [
         float(v["dwt_min"])
@@ -406,18 +412,56 @@ def render_feasibility_tab(
     )
 
     if feasible:
+        has_daily_rate = any(
+            v.get("daily_charter_rate") is not None for v in feasible
+        )
+        has_freight_rate = any(
+            v.get("rate_per_tonne") is not None for v in feasible
+        )
+        has_total_cost = any(
+            v.get("total_cost") is not None for v in feasible
+        )
+        if has_daily_rate or has_freight_rate or has_total_cost:
+            st.markdown(
+                """
+                <div class="disclosure-card">
+                    <strong>VESSEL COST BASIS: BDI-CALIBRATED ASSUMPTION ESTIMATES (NOT LIVE CHARTER QUOTES):</strong>
+                    Daily rates, freight $/t, and voyage costs are BDI-calibrated
+                    assumption-based estimates using
+                    <code>data/reference/optimizer_assumptions.json</code>, not
+                    live broker quotes or Baltic sub-indices.
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
         rows = []
         for v in feasible:
-            rows.append(
-                {
-                    "Vessel Class": v["vessel_class"],
-                    "Capacity (DWT)": f"{v['dwt_min']:,} – {v['dwt_max']:,} MT",
-                    "Draft / Beam / LOA": f"{v['draft_m']}m / {v.get('beam_m', '-')}m / {v['loa_m']}m",
-                    "Sea Days": f"{v.get('sea_days', v.get('voyage_days', '-'))} d",
-                    "Berth Days": f"{v.get('berth_days', '-')} d",
-                    "Allocation Status": "FEASIBLE",
-                }
-            )
+            row = {
+                "Vessel Class": v["vessel_class"],
+                "Capacity (DWT)": f"{v['dwt_min']:,} – {v['dwt_max']:,} MT",
+                "Draft / Beam / LOA": f"{v['draft_m']}m / {v.get('beam_m', '-')}m / {v['loa_m']}m",
+                "Speed (knots)": (
+                    f"{float(v['speed_knots']):.1f}"
+                    if isinstance(v.get("speed_knots"), (int, float))
+                    else "-"
+                ),
+                "Sea Days": f"{v.get('sea_days', v.get('voyage_days', '-'))} d",
+                "Berth Days": f"{v.get('berth_days', '-')} d",
+            }
+            if has_daily_rate:
+                row["Est. Daily Rate (USD/day)"] = _format_usd_estimate(
+                    v.get("daily_charter_rate"), "/day"
+                )
+            if has_freight_rate:
+                row["Est. Freight ($/t)"] = _format_usd_estimate(
+                    v.get("rate_per_tonne"), "/t", decimals=2
+                )
+            if has_total_cost:
+                row["Est. Voyage Cost (USD)"] = _format_usd_estimate(
+                    v.get("total_cost")
+                )
+            row["Allocation Status"] = "FEASIBLE"
+            rows.append(row)
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
     if infeasible:
@@ -453,9 +497,15 @@ def render_feasibility_tab(
     adj_dist = meta.get("route_adjusted_distance_nm") or int(
         route_dist * 1.10
     )
-    sea_days = meta.get("route_sea_days") or round(
-        adj_dist / (13.0 * 24), 1
-    )
+    route_speed_knots = meta.get("route_speed_knots")
+    if route_speed_knots is None and feasible:
+        route_speed_knots = feasible[0].get("speed_knots")
+    sea_days = meta.get("route_sea_days")
+    if sea_days is None:
+        if isinstance(route_speed_knots, (int, float)) and route_speed_knots:
+            sea_days = round(adj_dist / (route_speed_knots * 24), 1)
+        else:
+            sea_days = "-"
     route_adjustment_factor = meta.get("route_adjustment_factor", 1.0)
     if route_adjustment_factor == 1.0:
         route_distance_subtext = "Cached searoute sea-lane distance"
@@ -626,7 +676,7 @@ def render_feasibility_tab(
                 <div class="metric-box">
                     <div class="metric-label">Laden Sea Transit</div>
                     <div class="metric-value" style="font-size: 1.30rem;">{sea_days} days</div>
-                    <div class="metric-subtext">Service speed: 13.0 knots</div>
+                    <div class="metric-subtext">{f"Service speed: {float(route_speed_knots):.1f} knots (per-class assumption)" if isinstance(route_speed_knots, (int, float)) else "Per-class assumed service speed"}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,

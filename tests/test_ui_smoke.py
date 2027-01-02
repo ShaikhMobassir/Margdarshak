@@ -45,7 +45,10 @@ def test_newcastle_decision_engine_preserves_index_rate_boundaries():
         "supramax",
         "handysize",
     }
-    assert all(value is None for value in rate_lookup_usd_per_day.values())
+    assert all(
+        isinstance(value, (int, float)) and value > 0
+        for value in rate_lookup_usd_per_day.values()
+    )
 
 
 def _open_optimizer_tab(at):

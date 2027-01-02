@@ -141,7 +141,10 @@ def test_recommend_deep_water_feasible(client, destination):
     assert metadata["forecast_engine"].upper() == "ARIMA"
     assert isinstance(metadata["rate_lookup"], dict)
     assert metadata["rate_lookup"]
-    assert all(rate is None for rate in metadata["rate_lookup"].values())
+    assert all(
+        isinstance(rate, (int, float)) and rate > 0
+        for rate in metadata["rate_lookup"].values()
+    )
 
 
 def test_recommend_haldia_infeasible_single_vessel_returns_200(client):
@@ -160,13 +163,18 @@ def test_recommend_haldia_infeasible_single_vessel_returns_200(client):
     assert body["vessel_recommendations"]
     assert all(not v["feasible"] for v in body["vessel_recommendations"])
     assert body["idle_time_flags"] == []
-    assert body["metadata"]["rate_lookup"] == {
-        "bdi": None,
-        "capesize": None,
-        "panamax": None,
-        "supramax": None,
-        "handysize": None,
+    rate_lookup = body["metadata"]["rate_lookup"]
+    assert set(rate_lookup) == {
+        "bdi",
+        "capesize",
+        "panamax",
+        "supramax",
+        "handysize",
     }
+    assert all(
+        isinstance(rate, (int, float)) and rate > 0
+        for rate in rate_lookup.values()
+    )
 
 
 @pytest.mark.parametrize(
