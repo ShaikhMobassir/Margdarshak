@@ -77,6 +77,20 @@ def evaluate_idle_time_risk(idle_flags: List[Dict[str, Any]], cargo_qty: float, 
     """
     Evaluate idle-time & fleet utilization into a structured risk criterion.
     """
+    if vessel_spec is None:
+        return {
+            "tier": "Severe",
+            "score": 100.0,
+            "weight": DEFAULT_WEIGHTS["idle_utilization"],
+            "utilization_pct": None,
+            "flags_count": len(idle_flags),
+            "message": (
+                "No feasible vessel available for the requested cargo parcel and route. "
+                "Chartering cannot proceed without capacity-feasible tonnage; idle-time risk is Severe."
+            ),
+            "source": "Vessel specifications & voyage cargo utilization geometry",
+        }
+
     utilization_pct = None
     if vessel_spec and "dwt_max" in vessel_spec and vessel_spec["dwt_max"] > 0:
         utilization_pct = round((cargo_qty / vessel_spec["dwt_max"]) * 100.0, 1)
@@ -184,11 +198,13 @@ def compute_composite_risk(
     elevated_drivers = []
     if score_from_tier(market_verdict) >= 50:
         elevated_drivers.append(f"market forecast volatility ({market_verdict})")
-    if seasonal_score >= 50:
+    if seasonal_score >= 50 or score_from_tier(seasonal_tier) >= 50:
         elevated_drivers.append(f"seasonal cyclone climatology ({seasonal_tier})")
-    if fx_available and fx_score >= 50:
+    if fx_available and (
+        fx_score >= 50 or score_from_tier(fx_tier) >= 50
+    ):
         elevated_drivers.append(f"USD/INR exchange rate turbulence ({fx_tier})")
-    if idle_score >= 50:
+    if idle_score >= 50 or score_from_tier(idle_tier) >= 50:
         elevated_drivers.append(f"vessel capacity utilization ({idle_tier})")
 
     if composite_tier in ["High", "Severe"]:
@@ -210,10 +226,17 @@ def compute_composite_risk(
         else:
             rec = f"Moderate composite risk ({composite_score}/100). Maintain standard commercial vigilance."
     else:
-        rec = (
-            f"Low composite risk ({composite_score}/100) across all evaluated dimensions. "
-            f"Market volatility, cyclone climatology, and operational utilization align favourably for standard fixture contracting."
-        )
+        if elevated_drivers:
+            drivers_str = " and ".join(elevated_drivers)
+            rec = (
+                f"Low composite risk ({composite_score}/100), with notable exposure in {drivers_str}. "
+                f"Review targeted mitigation measures for the elevated criterion before standard fixture contracting."
+            )
+        else:
+            rec = (
+                f"Low composite risk ({composite_score}/100) across all evaluated dimensions. "
+                f"Market volatility, cyclone climatology, and operational utilization align favourably for standard fixture contracting."
+            )
 
     # 4. Detailed breakdown per criterion for UI presentation
     realized_vol_30d_pct = market_risk.get("realized_volatility_30d_pct")

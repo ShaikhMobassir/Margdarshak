@@ -26,7 +26,7 @@ Design Principles:
        - Low (< 0.30% daily std): Calm central bank market intervention regime; minimal currency risk.
        - Moderate (0.30% - 0.60% daily std): Macro headwind / oil shock pressure; rupee
          depreciation risk of 2-5% over standard voyage transit cycle.
-       - High (>= 0.60% daily std): Severe forex volatility (annualized > 10%); currency hedging
+       - High (>= 0.60% daily std): Severe forex volatility (annualized ~9.5%); currency hedging
          (FEC / forward contract) recommended to protect operating margins.
 """
 
@@ -58,7 +58,7 @@ SOURCE_CITATION = (
 THRESHOLDS_DOC = {
     "low": "< 0.30% daily volatility std (orderly market conditions)",
     "moderate": "0.30% - 0.60% daily volatility std (macro/oil shock pressure)",
-    "high": ">= 0.60% daily volatility std (severe forex turbulence, annualized > 10%)"
+    "high": ">= 0.60% daily volatility std (severe forex turbulence, annualized ~9.5%)"
 }
 
 FX_CACHE_TTL_SECONDS = 3600

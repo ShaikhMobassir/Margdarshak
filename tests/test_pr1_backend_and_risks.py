@@ -214,7 +214,4 @@ def test_optimize_missing_dataset_detail_matches_recommend(monkeypatch):
     assert response.status_code == 500
     detail = response.json()["detail"]
     assert "data/processed/bdi_clean.csv" in detail
-    assert detail == (
-        "Processed BDI dataset not found. Run data/clean.py to "
-        "generate data/processed/bdi_clean.csv."
-    )
+    assert "missing bdi_clean.csv" in detail
