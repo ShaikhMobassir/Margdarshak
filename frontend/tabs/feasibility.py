@@ -237,6 +237,75 @@ def get_maritime_route_data(
     return waypoints, chokepoints, corridor_name
 
 
+def _ballast_draft_for_vessel(vessel):
+    if vessel.get("ballast_draft_m") is not None:
+        return float(vessel["ballast_draft_m"])
+    vessel_class = vessel.get("vessel_class")
+    if not vessel_class:
+        return None
+    try:
+        from backend.service import load_reference_data
+
+        vessel_specs, _, _ = load_reference_data()
+        spec = vessel_specs.get(vessel_class, {})
+        if spec.get("ballast_draft_m") is not None:
+            return float(spec["ballast_draft_m"])
+    except Exception:
+        return None
+    return None
+
+
+def _effective_operational_draft_m(vessel, cargo_qty):
+    if vessel.get("effective_draft_m") is not None:
+        return float(vessel["effective_draft_m"])
+    full_draft_m = vessel.get("draft_m")
+    if full_draft_m is None:
+        return None
+    full_draft_m = float(full_draft_m)
+    dwt_max = vessel.get("dwt_max")
+    if not dwt_max or dwt_max <= 0:
+        return full_draft_m
+    load_fraction = min(max(float(cargo_qty) / float(dwt_max), 0.0), 1.0)
+    if load_fraction >= 1.0:
+        return full_draft_m
+    ballast_draft_m = _ballast_draft_for_vessel(vessel)
+    if ballast_draft_m is None:
+        return full_draft_m
+    return ballast_draft_m + (
+        (full_draft_m - ballast_draft_m) * load_fraction
+    )
+
+
+def _format_draft_m(value):
+    text = f"{value:.2f}".rstrip("0")
+    if text.endswith("."):
+        text += "0"
+    return text
+
+
+def _parcel_below_min_vessel_capacity(vessels, cargo_qty):
+    dwt_min_values = [
+        float(v["dwt_min"])
+        for v in vessels
+        if isinstance(v.get("dwt_min"), (int, float))
+    ]
+    if dwt_min_values and float(cargo_qty) < min(dwt_min_values):
+        return True
+    if not vessels:
+        return False
+    found_below_reason = False
+    all_below_reason = True
+    for vessel in vessels:
+        reasons = vessel.get("reasons") or []
+        below = any(
+            "below vessel minimum capacity" in str(reason).lower()
+            for reason in reasons
+        )
+        found_below_reason = found_below_reason or below
+        all_below_reason = all_below_reason and below
+    return found_below_reason and all_below_reason
+
+
 def render_feasibility_tab(
     data,
     cargo_qty,
@@ -257,6 +326,12 @@ def render_feasibility_tab(
 
     if feasible:
         top_v = feasible[0]
+        effective_draft_m = _effective_operational_draft_m(top_v, cargo_qty)
+        operational_draft_label = (
+            f"{_format_draft_m(effective_draft_m)}m"
+            if effective_draft_m is not None
+            else f"{top_v['draft_m']}m"
+        )
         st.markdown(
             f"""
             <div class="verdict-banner low" style="padding: 22px 26px;">
@@ -270,27 +345,54 @@ def render_feasibility_tab(
                     Primary Recommended Class: <span style="color: #0D9488;">{top_v['vessel_class'].upper()}</span> ({top_v['dwt_min']:,} – {top_v['dwt_max']:,} DWT)
                 </div>
                 <div class="verdict-rec">
-                    Vessel operational draft ({top_v['draft_m']}m) and LOA ({top_v['loa_m']}m) satisfy physical terminal constraints at both <strong>{origin}</strong> (max {origin_max_draft}m draft) and <strong>{destination}</strong> (max {dest_max_draft}m draft{f", max {dest_spec.get('max_vessel_dwt'):,} DWT ceiling" if dest_spec.get('max_vessel_dwt') else ""}). {len(feasible)} of {len(vessels)} evaluated vessel classes are technically viable.
+                    Vessel operational draft ({operational_draft_label}) and LOA ({top_v['loa_m']}m) satisfy physical terminal constraints at both <strong>{origin}</strong> (max {origin_max_draft}m draft) and <strong>{destination}</strong> (max {dest_max_draft}m draft{f", max {dest_spec.get('max_vessel_dwt'):,} DWT ceiling" if dest_spec.get('max_vessel_dwt') else ""}). {len(feasible)} of {len(vessels)} evaluated vessel classes are technically viable.
                 </div>
             </div>
             """,
             unsafe_allow_html=True,
         )
     else:
+        below_min_capacity = _parcel_below_min_vessel_capacity(vessels, cargo_qty)
+        if below_min_capacity:
+            capacity_badge = "PARCEL BELOW MINIMUM VESSEL CAPACITY"
+            restriction_title = (
+                "Cargo Parcel Below Minimum Vessel Class Capacity"
+            )
+            restriction_detail = (
+                f"The cargo parcel ({cargo_qty:,.0f} MT) is smaller than "
+                "the minimum deadweight capacity of the smallest evaluated "
+                "vessel class. Recommended mitigation: consolidate the "
+                "parcel into a larger shipment or evaluate a smaller "
+                "coaster/part-cargo vessel."
+            )
+        else:
+            capacity_badge = "BERTH CONSTRAINT BREACH"
+            restriction_title = (
+                f"Cargo Parcel ({cargo_qty:,.0f} MT) Exceeds Port Physical "
+                "Clearances"
+            )
+            restriction_detail = (
+                "Neither origin loading berths nor destination discharge "
+                "berths can safely accommodate a single vessel with capacity "
+                f"for {cargo_qty:,.0f} MT within permissible draft, LOA, or "
+                "beam limits. Recommended mitigation: parcel the shipment "
+                "across multiple smaller voyages or reassign to an "
+                "alternative deep-water discharge terminal."
+            )
         st.markdown(
             f"""
             <div class="verdict-banner severe" style="padding: 22px 26px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px;">
                     <span class="verdict-badge severe">FEASIBILITY RESTRICTION: NO COMPLIANT SINGLE-VESSEL ALLOCATION</span>
                     <span style="font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #EF4444;">
-                        BERTH CONSTRAINT BREACH
+                        {capacity_badge}
                     </span>
                 </div>
                 <div style="font-size: 1.30rem; font-weight: 700; color: #EF4444; margin-bottom: 6px;">
-                    Cargo Parcel ({cargo_qty:,.0f} MT) Exceeds Port Physical Clearances
+                    {restriction_title}
                 </div>
                 <div class="verdict-rec" style="color: #EF4444;">
-                    Neither origin loading berths nor destination discharge berths can safely accommodate a single vessel with capacity for {cargo_qty:,.0f} MT within permissible draft, LOA, or beam limits. Recommended mitigation: parcel the shipment across multiple smaller voyages or reassign to an alternative deep-water discharge terminal.
+                    {restriction_detail}
                 </div>
             </div>
             """,
