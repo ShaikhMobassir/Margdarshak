@@ -165,25 +165,22 @@ def _render_procurement_optimizer_results(result):
         date_range = (
             date_ranges[index] if index < len(date_ranges) else {}
         )
+        p10 = p10_values[index] if index < len(p10_values) else None
+        p50 = p50_values[index] if index < len(p50_values) else None
+        p90 = p90_values[index] if index < len(p90_values) else None
         forecast_rows.append(
             {
                 "Period": int(date_range.get("period", index)) + 1,
                 "Start Date": date_range.get("start_ds", "N/A"),
                 "End Date": date_range.get("end_ds", "N/A"),
                 "BDI p10": (
-                    p10_values[index]
-                    if index < len(p10_values)
-                    else None
+                    round(p10, 2) if isinstance(p10, (int, float)) else p10
                 ),
                 "BDI p50": (
-                    p50_values[index]
-                    if index < len(p50_values)
-                    else None
+                    round(p50, 2) if isinstance(p50, (int, float)) else p50
                 ),
                 "BDI p90": (
-                    p90_values[index]
-                    if index < len(p90_values)
-                    else None
+                    round(p90, 2) if isinstance(p90, (int, float)) else p90
                 ),
             }
         )

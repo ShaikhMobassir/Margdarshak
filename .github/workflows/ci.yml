@@ -48,3 +48,57 @@ jobs:
             echo "Found stale SIH26006 reference"
             exit 1
           fi
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t margdarshak:ci .
+
+      - name: Verify pre-trained ARIMA artifact exists
+        run: docker run --rm margdarshak:ci test -f /app/artifacts/model_bdi.pkl
+
+      - name: Smoke test FastAPI container health endpoint
+        run: |
+          set -euo pipefail
+          docker run -d --name margdarshak-api -p 8000:8000 margdarshak:ci \
+            uvicorn backend.app:app --host 0.0.0.0 --port 8000
+          cleanup() {
+            docker rm -f margdarshak-api >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 30); do
+            status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/health || true)
+            if [ "$status" = "200" ]; then
+              echo "FastAPI health check returned HTTP 200"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "FastAPI failed to become healthy (last HTTP status: $status)"
+          docker logs margdarshak-api || true
+          exit 1
+
+      - name: Smoke test Streamlit container health endpoint
+        run: |
+          set -euo pipefail
+          docker run -d --name margdarshak-ui -p 8501:8501 margdarshak:ci
+          cleanup() {
+            docker rm -f margdarshak-ui >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          for attempt in $(seq 1 30); do
+            status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8501/_stcore/health || true)
+            if [ "$status" = "200" ]; then
+              echo "Streamlit health check returned HTTP 200"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Streamlit failed to become healthy (last HTTP status: $status)"
+          docker logs margdarshak-ui || true
+          exit 1

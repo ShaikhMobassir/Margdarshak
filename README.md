@@ -63,6 +63,22 @@ python -m streamlit run frontend/streamlit_app.py --server.port 8501
 
 Dashboard available at: http://localhost:8501
 
+### Run with Docker
+
+```bash
+docker build -t margdarshak .
+
+# Streamlit UI (default CMD) — http://localhost:8501
+docker run --rm -p 8501:8501 margdarshak
+
+# FastAPI service — http://localhost:8000/docs
+docker run --rm -p 8000:8000 margdarshak \
+  uvicorn backend.app:app --host 0.0.0.0 --port 8000
+```
+
+The image installs only runtime `requirements.txt` dependencies, pre-trains the
+default ARIMA artifact at build time, and runs as a non-root user.
+
 ---
 
 ## Architecture
