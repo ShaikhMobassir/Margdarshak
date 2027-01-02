@@ -8,6 +8,7 @@ Usage:
 import argparse
 import io
 import os
+import re
 import sys
 import tempfile
 import urllib.parse
@@ -26,6 +27,42 @@ STOOQ_BDI_URL = "https://stooq.com/q/d/l/?s=^bdi&i=d"
 DEFAULT_FETCH_TIMEOUT_SECONDS = 15.0
 
 
+_YEAR_LAST_DATE_RE = re.compile(
+    r"^(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})$"
+)
+
+
+def _try_year_month_day(year, month, day):
+    if year < 100:
+        year += 2000 if year < 69 else 1900
+    try:
+        return pd.Timestamp(year=year, month=month, day=day)
+    except (TypeError, ValueError):
+        return None
+
+
+def _classify_non_iso_date(value):
+    match = _YEAR_LAST_DATE_RE.match(value)
+    if match is None:
+        fallback = pd.to_datetime(value, errors="coerce")
+        if pd.isna(fallback):
+            return "invalid", None, None
+        return "resolved", fallback.normalize(), None
+
+    first, second, year = (int(part) for part in match.groups())
+    dmy = _try_year_month_day(year, second, first)
+    mdy = _try_year_month_day(year, first, second)
+    if dmy is None and mdy is None:
+        return "invalid", None, None
+    if dmy is not None and mdy is not None:
+        if dmy == mdy:
+            return "resolved", dmy, None
+        return "ambiguous", None, (dmy, mdy)
+    if dmy is not None:
+        return "dmy", dmy, None
+    return "mdy", mdy, None
+
+
 def _parse_dates(series):
     text = (
         series.astype(str)
@@ -36,11 +73,52 @@ def _parse_dates(series):
     )
     parsed = pd.to_datetime(text, format="%Y-%m-%d", errors="coerce")
     missing = parsed.isna()
-    if missing.any():
-        parsed = parsed.copy()
-        parsed.loc[missing] = pd.to_datetime(
-            text[missing], dayfirst=True, errors="coerce"
+    if not missing.any():
+        return parsed
+
+    parsed = parsed.copy()
+    entries = []
+    has_dmy = False
+    has_mdy = False
+    has_ambiguous = False
+    for idx in text.index[missing]:
+        kind, timestamp, pair = _classify_non_iso_date(text.loc[idx])
+        entries.append((idx, kind, timestamp, pair))
+        if kind == "dmy":
+            has_dmy = True
+        elif kind == "mdy":
+            has_mdy = True
+        elif kind == "ambiguous":
+            has_ambiguous = True
+
+    if has_dmy and has_mdy:
+        raise ValueError(
+            "BDI CSV contains mixed ambiguous date formats "
+            "(DD/MM/YYYY and MM/DD/YYYY); use ISO YYYY-MM-DD dates."
         )
+
+    if has_dmy:
+        chosen_order = "dmy"
+    elif has_mdy:
+        chosen_order = "mdy"
+    elif has_ambiguous:
+        chosen_order = "dmy"
+    else:
+        chosen_order = None
+    for idx, kind, timestamp, pair in entries:
+        resolved = None
+        if kind == "resolved":
+            resolved = timestamp
+        elif kind == "dmy" and chosen_order == "dmy":
+            resolved = timestamp
+        elif kind == "mdy" and chosen_order == "mdy":
+            resolved = timestamp
+        elif kind == "ambiguous":
+            if chosen_order == "dmy":
+                resolved = pair[0]
+            elif chosen_order == "mdy":
+                resolved = pair[1]
+        parsed.loc[idx] = resolved if resolved is not None else pd.NaT
     return parsed
 
 
